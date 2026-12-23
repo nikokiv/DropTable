@@ -12,4 +12,14 @@ return function(test: Test.Case)
 		local replay = DropTable.newRandom(42)
 		Test.equal(rng:nextUint32(), replay:nextUint32())
 	end)
+
+	test("package root exposes Pity for restoring, previewing, and rolling", function()
+		local pity = DropTable.Pity
+		local policy = pity.hard(3)
+		local state = pity.restoreState(policy, { pulls = 2 })
+		local info = pity.preview(policy, state, 0.25)
+		assert(info.kind == "Hard", "expected hard pity preview")
+		Test.equal(info.nextIsHardPity, true)
+		Test.equal(pity.roll(policy, state, 0.25, DropTable.newRandom(42)).hit, true)
+	end)
 end

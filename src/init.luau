@@ -1,11 +1,16 @@
 --!strict
 
+local Pity = require("@self/Pity")
 local Prng = require("@self/Prng")
 
 --[=[
 	@class DropTable
 	Utilities for random rolls and loot generation.
 ]=]
+
+--- @prop Pity Pity
+--- @within DropTable
+--- Create pity policies, roll rewards, preview progress, and load saved state through [Pity].
 
 --[=[
 	Creates an independent `Xoshiro128**` random stream. Pass the same seed to replay
@@ -23,4 +28,5 @@ local Prng = require("@self/Prng")
 ]=]
 return {
 	newRandom = Prng.new,
+	Pity = Pity,
 }

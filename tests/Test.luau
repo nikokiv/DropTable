@@ -32,7 +32,7 @@ function Test.equal<T>(actual: T, expected: T)
 	assert(actual == expected, string.format("expected %s, got %s", tostring(expected), tostring(actual)))
 end
 
-function Test.equalArray<T>(actual: { T }, expected: { T })
+function Test.equalArray<T>(actual: { read [number]: T }, expected: { read [number]: T })
 	Test.equal(#actual, #expected)
 	for index, value in expected do
 		Test.equal(actual[index], value)

@@ -2,7 +2,7 @@ title = "DropTable"
 gitRepoUrl = "https://github.com/nikokiv/DropTable"
 gitSourceBranch = "main"
 changelog = true
-classOrder = ["DropTable"]
+classOrder = ["DropTable", "Pity"]
 
 [docusaurus]
 title = "DropTable"
