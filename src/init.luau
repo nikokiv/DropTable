@@ -9,6 +9,7 @@ export type Options = Tables.Options
 export type DropTable<T> = Tables.DropTable<T>
 export type RollResult<T> = Tables.RollResult<T>
 export type RollFailure = Tables.RollFailure
+export type RewardRate<T> = Tables.RewardRate<T>
 
 --[=[
 	@class DropTable

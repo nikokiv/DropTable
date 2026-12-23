@@ -411,4 +411,83 @@ return function(test: Test.Case)
 			DropTable.new({ { id = "Gem" }, { id = "Gold" } }, options)
 		end)
 	end)
+
+	test("weighted rates preserve entry order, typed values, and zero-weight rewards", function()
+		local loot = DropTable.new({
+			{ id = "Gold", weight = 3, value = 5 },
+			{ id = "Pet", weight = 0 },
+			{ id = "Gem", weight = 1, value = 8 },
+		})
+		local rates: { DropTable.RewardRate<number | nil> } = loot:getRates()
+		equal(#rates, 3)
+		equal(rates[1].id, "Gold")
+		equal(rates[1].value, 5)
+		equal(rates[1].chance, 0.75)
+		equal(rates[2].id, "Pet")
+		equal(rates[2].value, nil)
+		equal(rates[2].chance, 0)
+		equal(rates[3].id, "Gem")
+		equal(rates[3].chance, 0.25)
+		rates[1].chance = 0
+		equal(loot:getRates()[1].chance, 0.75)
+	end)
+
+	test("hard pity rates assign the entire guaranteed pull to eligible rewards by weight", function()
+		local loot = DropTable.new({
+			{ id = "Gem", weight = 1, pityEligible = true },
+			{ id = "Gold", weight = 4 },
+			{ id = "Pet", weight = 3, pityEligible = true },
+		}, { pity = Pity.hard(4) })
+		local fresh = loot:getRates()
+		equalArray({ fresh[1].chance, fresh[2].chance, fresh[3].chance }, { 0.125, 0.5, 0.375 })
+
+		local state = loot:restoreState({ pulls = 3 })
+		local guaranteed = loot:getRates(state)
+		equalArray({ guaranteed[1].id, guaranteed[2].id, guaranteed[3].id }, { "Gem", "Gold", "Pet" })
+		equalArray({ guaranteed[1].chance, guaranteed[2].chance, guaranteed[3].chance }, { 0.25, 0, 0.75 })
+		equal(state.pulls, 3)
+	end)
+
+	test("soft pity rates follow the next chance and preserve weights within each group", function()
+		local loot = DropTable.new({
+			{ id = "Gold", weight = 4 },
+			{ id = "Gem", weight = 1, pityEligible = true },
+			{ id = "Coin", weight = 2 },
+			{ id = "Pet", weight = 1, pityEligible = true },
+		}, { pity = Pity.soft({ softStart = 1, hardLimit = 4 }) })
+		local state = loot:restoreState({ pulls = 1 })
+		local preview = assert(loot:preview(state), "expected preview")
+		assert(preview.kind == "Soft", "expected soft pity")
+		local rates = loot:getRates(state)
+		equal(rates[2].chance, preview.nextChance / 2)
+		equal(rates[4].chance, preview.nextChance / 2)
+		equal(rates[1].chance, (1 - preview.nextChance) * (4 / 6))
+		equal(rates[3].chance, (1 - preview.nextChance) * (2 / 6))
+		equal(state.pulls, 1)
+	end)
+
+	test("knockout rates reflect remaining duplicate tickets and the refill policy", function()
+		for _, autoRefill in { true, false } do
+			local loot = DropTable.new({ { id = "Gem" }, { id = "Gold" }, { id = "Pet" } }, {
+				pity = Pity.knockout({ "Gold", "Gold", "Gem", "Pet" }, autoRefill),
+			})
+			local fresh = loot:getRates()
+			equalArray({ fresh[1].chance, fresh[2].chance, fresh[3].chance }, { 0.25, 0.5, 0.25 })
+
+			local state = loot:restoreState({ pulls = 2, remainingPool = { "Gold", "Gold" } })
+			local rates = loot:getRates(state)
+			equalArray({ rates[1].chance, rates[2].chance, rates[3].chance }, { 0, 1, 0 })
+			equalArray(assert(state.remainingPool, "expected pool"), { "Gold", "Gold" })
+			equal(state.pulls, 2)
+
+			local exhausted = loot:restoreState({ pulls = 4, remainingPool = {} })
+			local nextRates = loot:getRates(exhausted)
+			equalArray(
+				{ nextRates[1].chance, nextRates[2].chance, nextRates[3].chance },
+				if autoRefill then { 0.25, 0.5, 0.25 } else { 0, 0, 0 }
+			)
+			equalArray(assert(exhausted.remainingPool, "expected exhausted pool"), {})
+			equal(exhausted.pulls, 4)
+		end
+	end)
 end

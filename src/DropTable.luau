@@ -54,9 +54,24 @@ export type RollFailure = {
 	available: number,
 }
 
+--[=[
+	@interface RewardRate
+	@within DropTable
+	.id string -- The reward ID.
+	.value any? -- The optional typed value supplied with the reward.
+	.chance number -- Probability of this reward on the next roll, from 0 to 1.
+]=]
+export type RewardRate<T> = {
+	id: string,
+	value: T?,
+	chance: number,
+}
+
 type Reward<T> = {
 	id: string,
 	value: T?,
+	weight: number,
+	pityEligible: boolean,
 }
 
 type WeightedPool<T> = {
@@ -80,9 +95,11 @@ DropTable.__index = DropTable
 
 export type DropTable<T> = {
 	read _mode: Mode<T>,
+	read _rewards: { Reward<T> },
 	read createState: (self: DropTable<T>) -> Pity.PityState,
 	read restoreState: (self: DropTable<T>, savedState: unknown) -> Pity.PityState,
 	read preview: (self: DropTable<T>, state: Pity.PityState) -> Pity.PityPreview?,
+	read getRates: (self: DropTable<T>, state: Pity.PityState?) -> { RewardRate<T> },
 	read roll: (self: DropTable<T>, state: Pity.PityState?, rng: Prng.Prng?) -> (RollResult<T>?, RollFailure?),
 	read rollBatch: (
 		self: DropTable<T>,
@@ -111,8 +128,8 @@ type function EntryValue(entry: type): type
 	return valueOf(entry)
 end
 
-local function newTable<T>(mode: Mode<T>): DropTable<T>
-	return table.freeze(setmetatable({ _mode = mode }, DropTable))
+local function newTable<T>(mode: Mode<T>, rewards: { Reward<T> }): DropTable<T>
+	return table.freeze(setmetatable({ _mode = mode, _rewards = rewards }, DropTable))
 end
 
 --[=[
@@ -162,6 +179,7 @@ function DropTable.new<E>(entries: { read [number]: E }, options: Options?): Dro
 
 	local policy = if options then options.pity else nil
 	local rewards: { [string]: Reward<EntryValue<E>> } = {}
+	local orderedRewards: { Reward<EntryValue<E>> } = {}
 	local ordinaryRewards: { Reward<EntryValue<E>> } = {}
 	local ordinaryWeights: { number } = {}
 	local eligibleRewards: { Reward<EntryValue<E>> } = {}
@@ -178,10 +196,16 @@ function DropTable.new<E>(entries: { read [number]: E }, options: Options?): Dro
 			entry.pityEligible == nil or type(entry.pityEligible) == "boolean",
 			"DropTable pityEligible must be a boolean"
 		)
-		local reward: Reward<EntryValue<E>> = { id = entry.id, value = entry.value }
-		rewards[entry.id] = reward
-
 		local weight = entry.weight
+		local reward: Reward<EntryValue<E>> = {
+			id = entry.id,
+			value = entry.value,
+			weight = weight or 0,
+			pityEligible = entry.pityEligible == true,
+		}
+		rewards[entry.id] = reward
+		orderedRewards[index] = reward
+
 		if policy and policy.kind == "Knockout" then
 			assert(weight == nil and not entry.pityEligible, "Knockout entries only use id and value")
 		else
@@ -189,7 +213,7 @@ function DropTable.new<E>(entries: { read [number]: E }, options: Options?): Dro
 				type(weight) == "number" and weight >= 0 and weight < math.huge,
 				"DropTable entry weight must be a finite number >= 0"
 			)
-			if policy and entry.pityEligible then
+			if policy and reward.pityEligible then
 				table.insert(eligibleRewards, reward)
 				table.insert(eligibleWeights, weight)
 			else
@@ -208,7 +232,7 @@ function DropTable.new<E>(entries: { read [number]: E }, options: Options?): Dro
 		for id in rewards do
 			assert(ticketIds[id], "DropTable entry has no knockout ticket: " .. id)
 		end
-		return newTable({ kind = "Knockout", policy = policy, rewards = rewards })
+		return newTable({ kind = "Knockout", policy = policy, rewards = rewards }, orderedRewards)
 	end
 
 	if policy then
@@ -223,10 +247,13 @@ function DropTable.new<E>(entries: { read [number]: E }, options: Options?): Dro
 			ordinary = { rewards = ordinaryRewards, sampler = ordinary },
 			eligible = { rewards = eligibleRewards, sampler = eligible },
 			baseChance = eligible.totalWeight / total,
-		})
+		}, orderedRewards)
 	end
 
-	return newTable({ kind = "Weighted", pool = { rewards = ordinaryRewards, sampler = Alias.new(ordinaryWeights) } })
+	return newTable(
+		{ kind = "Weighted", pool = { rewards = ordinaryRewards, sampler = Alias.new(ordinaryWeights) } },
+		orderedRewards
+	)
 end
 
 --[=[
@@ -275,6 +302,61 @@ function DropTable.preview<T>(self: DropTable<T>, state: Pity.PityState): Pity.P
 		return nil
 	end
 	return Pity.preview(mode.policy, state, if mode.kind == "Pity" then mode.baseChance else nil)
+end
+
+--[=[
+	Returns each reward's chance on the next roll, in the order passed to [DropTable.new].
+	A chance of 0.025 means 2.5%. Multiply by 100 and round for display in your UI.
+	Omit state to show the odds for a player who has made zero pulls.
+
+	Hard and soft pity use the same next-pull rules as [DropTable:roll].
+	Knockout counts each remaining ticket, including duplicate reward IDs. An exhausted
+	pool uses the refill odds if auto-refill is enabled. Otherwise every chance is zero.
+	Use [DropTable:preview] for progress and to tell whether the next draw can proceed.
+	Each call returns a fresh list and leaves the state untouched.
+
+	```lua
+	for _, rate in ipairs(eggs:getRates(playerState)) do
+	    print(rate.id, string.format("%.2f%%", rate.chance * 100))
+	end
+	```
+
+	@method getRates
+	@within DropTable
+	@param state Pity.PityState? -- The current player progress, or nil for fresh odds.
+	@return {RewardRate} -- One row per reward, including rewards with zero chance.
+]=]
+function DropTable.getRates<T>(self: DropTable<T>, state: Pity.PityState?): { RewardRate<T> }
+	local mode = self._mode
+	local rates: { RewardRate<T> } = {}
+	if mode.kind == "Knockout" then
+		local remaining = if state then state.remainingPool else nil
+		local pool = if remaining == nil or (#remaining == 0 and mode.policy.autoRefill)
+			then mode.policy.pool
+			else remaining
+		local ticketCounts: { [string]: number } = {}
+		for _, id in pool do
+			ticketCounts[id] = (ticketCounts[id] or 0) + 1
+		end
+		local total = math.max(1, #pool)
+		for index, reward in self._rewards do
+			rates[index] = { id = reward.id, value = reward.value, chance = (ticketCounts[reward.id] or 0) / total }
+		end
+	elseif mode.kind == "Pity" then
+		local groupChance = Pity.getNextChance(mode.policy, state or Pity.createState(), mode.baseChance)
+		for index, reward in self._rewards do
+			local chance = if reward.pityEligible
+				then groupChance * (reward.weight / mode.eligible.sampler.totalWeight)
+				else (1 - groupChance) * (reward.weight / mode.ordinary.sampler.totalWeight)
+			rates[index] = { id = reward.id, value = reward.value, chance = chance }
+		end
+	else
+		local total = mode.pool.sampler.totalWeight
+		for index, reward in self._rewards do
+			rates[index] = { id = reward.id, value = reward.value, chance = reward.weight / total }
+		end
+	end
+	return rates
 end
 
 local function checkRollState<T>(mode: Mode<T>, state: Pity.PityState?, count: number): RollFailure?
