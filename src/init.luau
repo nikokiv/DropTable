@@ -2,6 +2,13 @@
 
 local Pity = require("@self/Pity")
 local Prng = require("@self/Prng")
+local Tables = require("@self/DropTable")
+
+export type Entry<T> = Tables.Entry<T>
+export type Options = Tables.Options
+export type DropTable<T> = Tables.DropTable<T>
+export type RollResult<T> = Tables.RollResult<T>
+export type RollFailure = Tables.RollFailure
 
 --[=[
 	@class DropTable
@@ -27,6 +34,7 @@ local Prng = require("@self/Prng")
 	@return Prng -- A stream with nextUint32, nextFloat, nextInt, getState, and setState methods.
 ]=]
 return {
+	new = Tables.new,
 	newRandom = Prng.new,
 	Pity = Pity,
 }

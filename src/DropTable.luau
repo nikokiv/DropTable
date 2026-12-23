@@ -1,0 +1,411 @@
+--!strict
+
+local Alias = require("./Alias")
+local Pity = require("./Pity")
+local Prng = require("./Prng")
+
+--[=[
+	@interface Entry
+	@within DropTable
+	.id string -- A unique, nonempty reward ID.
+	.weight number? -- A finite, nonnegative weight for weighted tables. Omit for knockout.
+	.value any? -- Optional game data returned with the reward. The table keeps a reference to it.
+	.pityEligible boolean? -- Marks a reward as part of the hard or soft pity group.
+]=]
+export type Entry<T> = {
+	id: string,
+	weight: number?,
+	value: T?,
+	pityEligible: boolean?,
+}
+
+--[=[
+	@interface Options
+	@within DropTable
+	.pity PityPolicy? -- A policy made with [Pity.hard], [Pity.soft], or [Pity.knockout].
+]=]
+export type Options = {
+	read pity: Pity.PityPolicy?,
+}
+
+--[=[
+	@interface RollResult
+	@within DropTable
+	.id string -- The reward ID.
+	.value any? -- The optional typed value supplied with the reward.
+	.pity Pity.RollResult? -- Hit, guarantee, and pull number for hard and soft pity.
+	.knockout Pity.KnockoutResult? -- Remaining tickets and refill status for knockout.
+]=]
+export type RollResult<T> = {
+	id: string,
+	value: T?,
+	pity: Pity.RollResult?,
+	knockout: Pity.KnockoutResult?,
+}
+
+--[=[
+	@interface RollFailure
+	@within DropTable
+	.reason "InsufficientKnockoutEntries" -- The pool has too few tickets for the requested roll count.
+	.available number -- The number of tickets the caller can still draw from this state.
+]=]
+export type RollFailure = {
+	reason: "InsufficientKnockoutEntries",
+	available: number,
+}
+
+type Reward<T> = {
+	id: string,
+	value: T?,
+}
+
+type WeightedPool<T> = {
+	rewards: { Reward<T> },
+	sampler: Alias.AliasSampler,
+}
+
+type Mode<T> =
+	{ kind: "Weighted", pool: WeightedPool<T> }
+	| {
+		kind: "Pity",
+		policy: Pity.HardPityPolicy | Pity.SoftPityPolicy,
+		ordinary: WeightedPool<T>,
+		eligible: WeightedPool<T>,
+		baseChance: number,
+	}
+	| { kind: "Knockout", policy: Pity.KnockoutPolicy, rewards: { [string]: Reward<T> } }
+
+local DropTable = {}
+DropTable.__index = DropTable
+
+export type DropTable<T> = {
+	read _mode: Mode<T>,
+	read createState: (self: DropTable<T>) -> Pity.PityState,
+	read restoreState: (self: DropTable<T>, savedState: unknown) -> Pity.PityState,
+	read preview: (self: DropTable<T>, state: Pity.PityState) -> Pity.PityPreview?,
+	read roll: (self: DropTable<T>, state: Pity.PityState?, rng: Prng.Prng?) -> (RollResult<T>?, RollFailure?),
+	read rollBatch: (
+		self: DropTable<T>,
+		count: number,
+		state: Pity.PityState?,
+		rng: Prng.Prng?
+	) -> ({ RollResult<T> }?, RollFailure?),
+}
+
+-- Infer payloads from the entry shapes, including arrays that mix entries with and without values.
+-- selene: allow(undefined_variable)
+type function EntryValue(entry: type): type
+	local function valueOf(member: type): type
+		if member:is("union") then
+			local result = types.singleton(nil)
+			for _, part in member:components() do
+				result = types.unionof(result, valueOf(part))
+			end
+			return result
+		end
+		if member:is("table") then
+			return member:readproperty(types.singleton("value")) or types.singleton(nil)
+		end
+		return types.unknown
+	end
+	return valueOf(entry)
+end
+
+local function newTable<T>(mode: Mode<T>): DropTable<T>
+	return table.freeze(setmetatable({ _mode = mode }, DropTable))
+end
+
+--[=[
+	Builds a reusable table from an ordered array of rewards. Each weighted reward
+	has a finite, nonnegative weight. A weight of zero makes the reward unreachable.
+	Build the table once and share it across players.
+
+	With hard or soft pity, mark the target rewards with `pityEligible = true`.
+	Both groups need a positive weight. The eligible group's share of total weight
+	is its base chance. After Pity selects a group, rewards in that group keep their
+	relative weights.
+
+	For knockout, omit weights and configure the ticket pool with [Pity.knockout].
+	Define each reward ID once in `entries`. Put repeated IDs in the policy's ticket
+	pool to give a reward several tickets.
+
+	```lua
+	local eggs = DropTable.new({
+	    { id = "Cat", weight = 95, value = { rarity = "Common" } },
+	    { id = "Dragon", weight = 5, value = { rarity = "Rare" }, pityEligible = true },
+	}, { pity = DropTable.Pity.hard(100) })
+
+	local state = eggs:createState()
+	local reward = assert(eggs:roll(state, DropTable.newRandom(42)), "expected a reward")
+	print(reward.id, reward.value and reward.value.rarity)
+	```
+
+	@within DropTable
+	@param entries {Entry} -- A nonempty array of rewards. Their order is used for seeded rolls.
+	@param options -- Optional pity policy.
+	@return DropTable -- A configured table for single and batch rolls.
+]=]
+function DropTable.new<E>(entries: { read [number]: E }, options: Options?): DropTable<EntryValue<E>>
+	-- Luau's rawlen and next signatures expect a writable indexer, even when only reading.
+	local source = (entries :: unknown) :: { E }
+	local size = rawlen(source)
+	assert(size > 0, "DropTable entries cannot be empty")
+	local count = 0
+	for index in next, source do
+		assert(
+			type(index) == "number" and index >= 1 and index <= size and index % 1 == 0,
+			"DropTable entries must be a dense array"
+		)
+		count += 1
+	end
+	assert(count == size, "DropTable entries must be a dense array")
+
+	local policy = if options then options.pity else nil
+	local rewards: { [string]: Reward<EntryValue<E>> } = {}
+	local ordinaryRewards: { Reward<EntryValue<E>> } = {}
+	local ordinaryWeights: { number } = {}
+	local eligibleRewards: { Reward<EntryValue<E>> } = {}
+	local eligibleWeights: { number } = {}
+
+	for index = 1, size do
+		local entry = (entries[index] :: unknown) :: Entry<EntryValue<E>>
+		assert(
+			type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "",
+			"DropTable entry id must be a nonempty string"
+		)
+		assert(rewards[entry.id] == nil, "Duplicate DropTable entry id: " .. entry.id)
+		assert(
+			entry.pityEligible == nil or type(entry.pityEligible) == "boolean",
+			"DropTable pityEligible must be a boolean"
+		)
+		local reward: Reward<EntryValue<E>> = { id = entry.id, value = entry.value }
+		rewards[entry.id] = reward
+
+		local weight = entry.weight
+		if policy and policy.kind == "Knockout" then
+			assert(weight == nil and not entry.pityEligible, "Knockout entries only use id and value")
+		else
+			assert(
+				type(weight) == "number" and weight >= 0 and weight < math.huge,
+				"DropTable entry weight must be a finite number >= 0"
+			)
+			if policy and entry.pityEligible then
+				table.insert(eligibleRewards, reward)
+				table.insert(eligibleWeights, weight)
+			else
+				table.insert(ordinaryRewards, reward)
+				table.insert(ordinaryWeights, weight)
+			end
+		end
+	end
+
+	if policy and policy.kind == "Knockout" then
+		local ticketIds: { [string]: boolean } = {}
+		for _, id in policy.pool do
+			assert(rewards[id] ~= nil, "Knockout ticket has no DropTable entry: " .. id)
+			ticketIds[id] = true
+		end
+		for id in rewards do
+			assert(ticketIds[id], "DropTable entry has no knockout ticket: " .. id)
+		end
+		return newTable({ kind = "Knockout", policy = policy, rewards = rewards })
+	end
+
+	if policy then
+		assert(#ordinaryWeights > 0 and #eligibleWeights > 0, "Pity requires ordinary and eligible rewards")
+		local ordinary = Alias.new(ordinaryWeights)
+		local eligible = Alias.new(eligibleWeights)
+		local total = ordinary.totalWeight + eligible.totalWeight
+		assert(total < math.huge, "Total weight must be finite")
+		return newTable({
+			kind = "Pity",
+			policy = policy,
+			ordinary = { rewards = ordinaryRewards, sampler = ordinary },
+			eligible = { rewards = eligibleRewards, sampler = eligible },
+			baseChance = eligible.totalWeight / total,
+		})
+	end
+
+	return newTable({ kind = "Weighted", pool = { rewards = ordinaryRewards, sampler = Alias.new(ordinaryWeights) } })
+end
+
+--[=[
+	Creates a new progress record for one player. Keep one state per player and reward
+	table. Pass that state back for later rolls. For plain weighted rolls, state is optional.
+
+	@method createState
+	@within DropTable
+	@return Pity.PityState -- New progress that can be saved to a DataStore.
+]=]
+function DropTable.createState<T>(self: DropTable<T>): Pity.PityState
+	local mode = self._mode
+	return Pity.createState(if mode.kind ~= "Weighted" then mode.policy else nil)
+end
+
+--[=[
+	Loads saved progress for this table's policy. Pass nil to start fresh.
+	See [Pity.restoreState] for the saved fields and validation rules.
+	Plain weighted tables always return a fresh record because they track no progress.
+
+	@method restoreState
+	@within DropTable
+	@param savedState unknown -- A saved progress record, or nil.
+	@return Pity.PityState -- New writable progress for this table.
+]=]
+function DropTable.restoreState<T>(self: DropTable<T>, savedState: unknown): Pity.PityState
+	local mode = self._mode
+	if mode.kind == "Weighted" then
+		return Pity.createState()
+	end
+	return Pity.restoreState(mode.policy, savedState)
+end
+
+--[=[
+	Reads the next pity chance or remaining knockout tickets using this table's policy.
+	For weighted tables with no pity policy, returns nil.
+
+	@method preview
+	@within DropTable
+	@param state Pity.PityState -- The current player progress.
+	@return Pity.PityPreview? -- Information for displaying pity progress.
+]=]
+function DropTable.preview<T>(self: DropTable<T>, state: Pity.PityState): Pity.PityPreview?
+	local mode = self._mode
+	if mode.kind == "Weighted" then
+		return nil
+	end
+	return Pity.preview(mode.policy, state, if mode.kind == "Pity" then mode.baseChance else nil)
+end
+
+local function checkRollState<T>(mode: Mode<T>, state: Pity.PityState?, count: number): RollFailure?
+	if mode.kind == "Weighted" then
+		return nil
+	end
+	assert(state ~= nil, "DropTable rolls with pity require state")
+	assert(not table.isfrozen(state), "DropTable roll state must be writable")
+	if mode.kind == "Knockout" then
+		local available = Pity.getRemaining(mode.policy, state)
+		if not mode.policy.autoRefill and count > available then
+			return { reason = "InsufficientKnockoutEntries", available = available }
+		end
+		local pool = state.remainingPool
+		assert(pool == nil or not table.isfrozen(pool), "DropTable remainingPool must be writable")
+	end
+	return nil
+end
+
+local function rollOne<T>(mode: Mode<T>, state: Pity.PityState?, rng: Prng.Prng): RollResult<T>
+	if mode.kind == "Weighted" then
+		local reward = mode.pool.rewards[mode.pool.sampler:sampleIndex(rng)]
+		return { id = reward.id, value = reward.value }
+	end
+
+	local activeState = assert(state, "DropTable rolls with pity require state")
+	if mode.kind == "Knockout" then
+		local knockout = Pity.rollKnockout(mode.policy, activeState, rng)
+		local reward = mode.rewards[knockout.item]
+		return { id = reward.id, value = reward.value, knockout = knockout }
+	end
+
+	local pity = Pity.roll(mode.policy, activeState, mode.baseChance, rng)
+	local pool = if pity.hit then mode.eligible else mode.ordinary
+	local reward = pool.rewards[pool.sampler:sampleIndex(rng)]
+	return { id = reward.id, value = reward.value, pity = pity }
+end
+
+--[=[
+	Rolls one reward. Hard and soft pity use the current pull count before updating it.
+	Knockout removes the selected ticket from the current pool.
+
+	@method roll
+	@within DropTable
+	@param state Pity.PityState? -- The player's writable progress. Required when the table has a pity policy.
+	@param rng Prng? -- An optional random stream from [DropTable.newRandom].
+	@return RollResult? -- The reward, or nil if a knockout pool with refill disabled is exhausted.
+	@return RollFailure? -- Details about an exhausted pool, or nil on success.
+]=]
+function DropTable.roll<T>(self: DropTable<T>, state: Pity.PityState?, rng: Prng.Prng?): (RollResult<T>?, RollFailure?)
+	local mode = self._mode
+	local failure = checkRollState(mode, state, 1)
+	if failure then
+		return nil, failure
+	end
+	return rollOne(mode, state, rng or Prng.new()), nil
+end
+
+--[=[
+	Rolls rewards in order with a single random stream. Each roll sees the progress
+	left by the previous roll. At 97 of 100, the third roll reaches hard pity if
+	the first two rolls miss. A hit can reset the counter immediately.
+
+	Knockout can cross into a fresh pool when auto-refill is enabled. With auto-refill
+	disabled, a request larger than the remaining pool returns a failure before drawing.
+	A batch commits its progress and seeded stream when the full batch succeeds.
+	Custom pity curves should run synchronously and depend only on their arguments.
+
+	```lua
+	local rewards, failure = chest:rollBatch(10, state, rng)
+	if failure then
+	    print("Tickets left:", failure.available)
+	else
+	    for _, reward in ipairs(rewards or {}) do
+	        print(reward.id)
+	    end
+	end
+	```
+
+	@method rollBatch
+	@within DropTable
+	@param count number -- A nonnegative safe integer. Zero returns an empty result.
+	@param state Pity.PityState? -- The player's writable progress. Required for nonempty batches with pity.
+	@param rng Prng? -- An optional random stream from [DropTable.newRandom].
+	@return {RollResult}? -- Rewards in draw order, or nil if too few knockout tickets remain.
+	@return RollFailure? -- Available tickets on failure, or nil on success.
+]=]
+function DropTable.rollBatch<T>(
+	self: DropTable<T>,
+	count: number,
+	state: Pity.PityState?,
+	rng: Prng.Prng?
+): ({ RollResult<T> }?, RollFailure?)
+	assert(
+		type(count) == "number" and count >= 0 and count <= 2 ^ 53 - 1 and count % 1 == 0,
+		"DropTable batch count must be a nonnegative safe integer"
+	)
+	if count == 0 then
+		return {}, nil
+	end
+
+	local mode = self._mode
+	local failure = checkRollState(mode, state, count)
+	if failure then
+		return nil, failure
+	end
+	assert(rng == nil or not table.isfrozen(rng), "DropTable RNG must be writable")
+
+	local activeState: Pity.PityState? = nil
+	if mode.kind ~= "Weighted" and state then
+		local pool = state.remainingPool
+		activeState = { pulls = state.pulls, remainingPool = if pool then table.clone(pool) else nil }
+	end
+	local activeRng = Prng.new(if rng then 0 else nil)
+	if rng then
+		activeRng:setState(rng:getState())
+	end
+
+	local results: { RollResult<T> } = {}
+	for index = 1, count do
+		results[index] = rollOne(mode, activeState, activeRng)
+	end
+
+	if state and activeState then
+		state.pulls = activeState.pulls
+		state.remainingPool = activeState.remainingPool
+	end
+	if rng then
+		rng:setState(activeRng:getState())
+	end
+	return results, nil
+end
+
+return DropTable
