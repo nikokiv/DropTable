@@ -1,17 +1,14 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+
+# Wally
+Packages/
+wally.lock
+
+# Lune cache
+.lune/
+
 # Moonwave / Docusaurus build output
 build/
 .docusaurus/
-node_modules/
-
-# Wally / Rojo artifacts
-Packages/
-ServerPackages/
-sourcemap.json
-*.rbxl
-*.rbxlx
-*.rbxm
-*.rbxmx
-
-# OS & Editor files
-.DS_Store
-Thumbs.db

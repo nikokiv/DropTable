@@ -7,6 +7,14 @@ authors = ["nikokiv"]
 registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"
 
-exclude = ["tests", "docs", "static", "moonwave.toml", ".github"]
-
-[dependencies]
+exclude = [
+    ".github",
+    ".vscode",
+    "tests",
+    "biome.json",
+    "rokit.toml",
+    "selene.toml",
+    "stylua.toml",
+    ".luaurc",
+    ".gitignore",
+]
