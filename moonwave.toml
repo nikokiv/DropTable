@@ -1,0 +1,18 @@
+title = "DropTable"
+gitRepoUrl = "https://github.com/nikokiv/DropTable"
+gitSourceBranch = "main"
+changelog = true
+classOrder = ["DropTable"]
+
+[docusaurus]
+title = "DropTable"
+tagline = "A Luau loot table and RNG engine for Roblox that handles weighted drops, pity systems, batch rolls, and drop-rate calculations for your UI—all in one package."
+url = "https://github.io"
+baseUrl = "/DropTable/"
+organizationName = "nikokiv"
+projectName = "DropTable"
+onBrokenLinks = "throw"
+
+[footer]
+style = "dark"
+copyright = "Copyright © 2026 nikokiv. Built with Moonwave and Docusaurus."
