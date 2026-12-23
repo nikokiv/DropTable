@@ -15,7 +15,7 @@ return function(test: Test.Case)
 
 	test("package root exposes Pity for restoring, previewing, and rolling", function()
 		local pity = DropTable.Pity
-		local policy = pity.hard(3)
+		local policy = pity.hard({ hardLimit = 3 })
 		local state = pity.restoreState(policy, { pulls = 2 })
 		local info = pity.preview(policy, state, 0.25)
 		assert(info.kind == "Hard", "expected hard pity preview")

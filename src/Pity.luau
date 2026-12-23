@@ -8,6 +8,27 @@ export type Prng = Prng.Prng
 
 export type PityCurve = (pullCount: number, baseChance: number) -> number
 
+export type HardConfig = {
+	read hardLimit: number,
+	read resetOnHit: boolean?,
+}
+
+export type SoftConfig = {
+	read softStart: number,
+	read hardLimit: number,
+	read softStep: number?,
+	read curve: PityCurve?,
+	read resetOnHit: boolean?,
+}
+
+type KnockoutPoolConfig = { read pool: { read [number]: string } }
+type KnockoutConfigWithRefill<Refill> = {
+	read pool: { read [number]: string },
+	read autoRefill: Refill,
+}
+
+export type KnockoutConfig = KnockoutConfigWithRefill<boolean?>
+
 export type HardPityPolicy = {
 	read kind: "Hard",
 	read hardLimit: number,
@@ -23,10 +44,10 @@ export type SoftPityPolicy = {
 	read resetOnHit: boolean,
 }
 
-export type KnockoutPolicy = {
+export type KnockoutPolicy<Refill = boolean> = {
 	read kind: "Knockout",
 	read pool: { read [number]: string },
-	read autoRefill: boolean,
+	read autoRefill: Refill,
 }
 
 export type PityPolicy = HardPityPolicy | SoftPityPolicy | KnockoutPolicy
@@ -139,23 +160,47 @@ local function copyPolicyPool(policy: KnockoutPolicy): { string }
 	return table.clone(policy.pool) :: { string }
 end
 
+-- selene: allow(undefined_variable)
+type function KnockoutRefill(config: type): type
+	if not config:is("table") then
+		return types.boolean
+	end
+	local refill = config:readproperty(types.singleton("autoRefill"))
+	if refill == nil or refill == types.singleton(nil) or refill == types.singleton(true) then
+		return types.singleton(true)
+	end
+	if refill == types.singleton(false) then
+		return types.singleton(false)
+	end
+	if refill == types.boolean or refill:is("union") or refill:is("any") then
+		return types.boolean
+	end
+	error("Knockout autoRefill must be a boolean")
+end
+
+type KnockoutConstructor =
+	((config: KnockoutConfigWithRefill<true>) -> KnockoutPolicy<true>)
+	& ((config: KnockoutConfigWithRefill<false>) -> KnockoutPolicy<false>)
+	& (<Config>(config: Config & KnockoutPoolConfig) -> KnockoutPolicy<KnockoutRefill<Config>>)
+
 --[=[
 	Creates a frozen policy that uses the base chance until the hard limit.
 	The pull at the limit is a guaranteed hit. With resets disabled, later pulls stay guaranteed
 	until you call [Pity.resetState].
 
 	@within Pity
-	@param hardLimit -- A positive safe integer. A value of 1 guarantees the first pull.
-	@param resetOnHit -- Whether any hit resets the pull count. Defaults to true.
+	@param config -- The hard limit and optional reset behavior.
 	@return HardPityPolicy -- A policy for [Pity.roll].
 ]=]
-function Pity.hard(hardLimit: number, resetOnHit: boolean?): HardPityPolicy
-	assert(isPositiveSafeInteger(hardLimit), "hardLimit must be a positive safe integer")
+function Pity.hard(config: HardConfig): HardPityPolicy
+	assert(type(config) == "table", "hard pity config must be a table")
+	assert(isPositiveSafeInteger(config.hardLimit), "hardLimit must be a positive safe integer")
+	assert(config.resetOnHit == nil or type(config.resetOnHit) == "boolean", "resetOnHit must be a boolean")
 
 	return table.freeze({
 		kind = "Hard" :: "Hard",
-		hardLimit = hardLimit,
-		resetOnHit = if resetOnHit == nil then true else resetOnHit,
+		hardLimit = config.hardLimit,
+		resetOnHit = config.resetOnHit ~= false,
 	})
 end
 
@@ -179,16 +224,12 @@ end
 	@param config -- The limits and optional rules for the soft window.
 	@return SoftPityPolicy -- A policy for [Pity.roll].
 ]=]
-function Pity.soft(config: {
-	softStart: number,
-	hardLimit: number,
-	softStep: number?,
-	curve: PityCurve?,
-	resetOnHit: boolean?,
-}): SoftPityPolicy
+function Pity.soft(config: SoftConfig): SoftPityPolicy
+	assert(type(config) == "table", "soft pity config must be a table")
 	assert(isPositiveSafeInteger(config.softStart), "softStart must be a positive safe integer")
 	assert(isPositiveSafeInteger(config.hardLimit), "hardLimit must be a positive safe integer")
 	assert(config.hardLimit > config.softStart, "hardLimit must be strictly greater than softStart")
+	assert(config.resetOnHit == nil or type(config.resetOnHit) == "boolean", "resetOnHit must be a boolean")
 
 	if config.softStep ~= nil then
 		assert(config.softStep >= 0 and config.softStep <= 1, "softStep must be between 0 and 1")
@@ -200,7 +241,7 @@ function Pity.soft(config: {
 		hardLimit = config.hardLimit,
 		softStep = config.softStep,
 		curve = config.curve,
-		resetOnHit = if config.resetOnHit == nil then true else config.resetOnHit,
+		resetOnHit = config.resetOnHit ~= false,
 	})
 end
 
@@ -210,20 +251,24 @@ end
 	A refill happens when you try to draw from an exhausted pool.
 
 	@within Pity
-	@param pool -- A nonempty array of item names. The policy stores a copy.
-	@param autoRefill -- Whether the next draw refills an exhausted pool. Defaults to true.
+	@function knockout
+	@param config -- The ticket pool and optional refill behavior.
 	@return KnockoutPolicy -- A policy for [Pity.rollKnockout].
 ]=]
-function Pity.knockout(pool: { string }, autoRefill: boolean?): KnockoutPolicy
-	local items = copyStringArray(pool, "knockout pool must be a dense array of strings")
+local function knockout(config: KnockoutConfig): KnockoutPolicy
+	assert(type(config) == "table", "knockout config must be a table")
+	assert(config.autoRefill == nil or type(config.autoRefill) == "boolean", "autoRefill must be a boolean")
+	local items = copyStringArray(config.pool, "knockout pool must be a dense array of strings")
 	assert(#items > 0, "knockout pool cannot be empty")
 
 	return table.freeze({
 		kind = "Knockout" :: "Knockout",
 		pool = table.freeze(items),
-		autoRefill = if autoRefill == nil then true else autoRefill,
+		autoRefill = config.autoRefill ~= false,
 	})
 end
+
+Pity.knockout = (knockout :: unknown) :: KnockoutConstructor
 
 --[=[
 	Creates a fresh state with zero completed pulls. Passing a knockout policy also

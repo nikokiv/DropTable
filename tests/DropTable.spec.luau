@@ -22,15 +22,13 @@ end
 return function(test: Test.Case)
 	test("weighted table returns a typed reward value and supports omitted state and RNG", function()
 		local entries = table.freeze({ table.freeze({ id = "Gem", weight = 2, value = { amount = 5 } }) })
-		local loot: DropTable.DropTable<{ amount: number }> = DropTable.new(entries)
-		local result, failure = loot:roll()
-		local reward = assert(result, "expected reward")
+		local loot: DropTable.WeightedTable<{ amount: number }> = DropTable.new(entries)
+		local reward = loot:roll()
 		local amount: number = assert(reward.value, "expected reward value").amount
 		equal(amount, 5)
 		equal(reward.id, "Gem")
 		equal(reward.pity, nil)
 		equal(reward.knockout, nil)
-		equal(failure, nil)
 		equal(loot:preview(loot:createState()), nil)
 	end)
 
@@ -53,7 +51,7 @@ return function(test: Test.Case)
 			{ id = "Gold", value = 5 },
 			{ id = "Gem", value = "rare" },
 			{ id = "Pet" },
-		}, { pity = Pity.knockout({ "Gold", "Gem", "Pet" }, false) })
+		}, { pity = Pity.knockout({ pool = { "Gold", "Gem", "Pet" }, autoRefill = false }) })
 		local rewards = assert(loot:rollBatch(3, loot:createState()), "expected all three tickets")
 		local expected: { [string]: number | string } = { Gold = 5, Gem = "rare" }
 		for _, reward in rewards do
@@ -62,20 +60,16 @@ return function(test: Test.Case)
 		end
 	end)
 
-	test("weighted batch matches repeated rolls and leaves caller-owned progress unchanged", function()
+	test("weighted batch matches repeated rolls with the RNG in the first optional argument", function()
 		local loot =
 			DropTable.new({ { id = "Gold", weight = 3 }, { id = "Gem", weight = 1 }, { id = "Pet", weight = 0 } })
 		local batchRng = DropTable.newRandom(42)
 		local singleRng = DropTable.newRandom(42)
-		local state = loot:createState()
-		state.pulls = 7
-		local rewards, failure = loot:rollBatch(100, state, batchRng)
-		equal(failure, nil)
-		local batch = assert(rewards, "expected batch")
+		local batch = loot:rollBatch(100, batchRng)
 		equal(#batch, 100)
 		local gemCount = 0
 		for _, reward in batch do
-			equal(reward.id, assert(loot:roll(nil, singleRng), "expected single reward").id)
+			equal(reward.id, loot:roll(singleRng).id)
 			equal(reward.value, nil)
 			assert(reward.id ~= "Pet", "selected a zero-weight reward")
 			if reward.id == "Gem" then
@@ -83,7 +77,6 @@ return function(test: Test.Case)
 			end
 		end
 		assert(gemCount > 0 and gemCount < #batch, "expected both positive-weight rewards")
-		equal(state.pulls, 7)
 		equalArray(batchRng:getState(), singleRng:getState())
 	end)
 
@@ -91,7 +84,7 @@ return function(test: Test.Case)
 		local loot = DropTable.new({
 			{ id = "Gold", weight = 1e12 },
 			{ id = "Gem", weight = 1, pityEligible = true },
-		}, { pity = Pity.hard(100) })
+		}, { pity = Pity.hard({ hardLimit = 100 }) })
 		local state = loot:restoreState({ pulls = 97 })
 		local untouched = loot:createState()
 		local batch = assert(loot:rollBatch(10, state, DropTable.newRandom(42)), "expected batch")
@@ -111,7 +104,7 @@ return function(test: Test.Case)
 		local loot = DropTable.new({
 			{ id = "Gold", weight = 1 },
 			{ id = "Gem", weight = 3, pityEligible = true },
-		}, { pity = Pity.hard(100) })
+		}, { pity = Pity.hard({ hardLimit = 100 }) })
 		local state = loot:restoreState({ pulls = 97 })
 		local batch = assert(loot:rollBatch(3, state, DropTable.newRandom(42)), "expected batch")
 		local first = assert(batch[1].pity, "expected pity")
@@ -127,7 +120,7 @@ return function(test: Test.Case)
 		local loot = DropTable.new({
 			{ id = "Gold", weight = 1 },
 			{ id = "Gem", weight = 1, pityEligible = true },
-		}, { pity = Pity.hard(4, false) })
+		}, { pity = Pity.hard({ hardLimit = 4, resetOnHit = false }) })
 		local state = loot:restoreState({ pulls = 3 })
 		local batch = assert(loot:rollBatch(3, state), "expected guaranteed batch")
 		for index, reward in batch do
@@ -145,7 +138,7 @@ return function(test: Test.Case)
 			{ id = "Gem", weight = 1, pityEligible = true },
 			{ id = "Pet", weight = 3, pityEligible = true },
 			{ id = "Egg", weight = 0, pityEligible = true },
-		}, { pity = Pity.hard(1) })
+		}, { pity = Pity.hard({ hardLimit = 1 }) })
 		local batch =
 			assert(loot:rollBatch(10_000, loot:createState(), DropTable.newRandom(2026)), "expected guaranteed batch")
 		local gemCount = 0
@@ -247,7 +240,7 @@ return function(test: Test.Case)
 			{ id = "Gold", value = 10 },
 			{ id = "Gem", value = 20 },
 			{ id = "Pet", value = 30 },
-		}, { pity = Pity.knockout({ "Gold", "Gem", "Pet" }, false) })
+		}, { pity = Pity.knockout({ pool = { "Gold", "Gem", "Pet" }, autoRefill = false }) })
 		local saved = { pulls = 1, remainingPool = { "Gem", "Pet" } }
 		local state = loot:restoreState(saved)
 		local rng = DropTable.newRandom(42)
@@ -280,7 +273,7 @@ return function(test: Test.Case)
 
 	test("knockout batch of 10 refills in draw order after the 2 remaining tickets", function()
 		local loot = DropTable.new({ { id = "Gold" }, { id = "Gem" }, { id = "Pet" } }, {
-			pity = Pity.knockout({ "Gold", "Gem", "Pet" }),
+			pity = Pity.knockout({ pool = { "Gold", "Gem", "Pet" } }),
 		})
 		local snapshot = { pulls = 1, remainingPool = { "Gem", "Pet" } }
 		local state = loot:restoreState(snapshot)
@@ -307,7 +300,7 @@ return function(test: Test.Case)
 
 	test("knockout entries are unweighted and repeated tickets share the typed value", function()
 		local loot = DropTable.new({ { id = "Gold", value = 5 }, { id = "Gem", value = 8 } }, {
-			pity = Pity.knockout({ "Gold", "Gold", "Gem" }, false),
+			pity = Pity.knockout({ pool = { "Gold", "Gold", "Gem" }, autoRefill = false }),
 		})
 		local state = loot:createState()
 		local info = assert(loot:preview(state), "expected knockout preview")
@@ -326,11 +319,14 @@ return function(test: Test.Case)
 	end)
 
 	test("zero-sized batch returns empty and invalid counts consume no state or RNG", function()
-		local loot = DropTable.new({ { id = "Gem" } }, { pity = Pity.knockout({ "Gem" }, false) })
+		local loot = DropTable.new(
+			{ { id = "Gem" } },
+			{ pity = Pity.knockout({ pool = { "Gem" }, autoRefill = false }) }
+		)
 		local state = loot:createState()
 		local rng = DropTable.newRandom(42)
 		local before = rng:getState()
-		equalArray(assert(loot:rollBatch(0), "expected empty batch"), {})
+		equalArray(assert(loot:rollBatch(0, state), "expected empty batch"), {})
 		for _, count in { -1, 1.5, math.huge, 0 / 0, 2 ^ 53 } do
 			expectError("batch count must be a nonnegative safe integer", function()
 				loot:rollBatch(count, state, rng)
@@ -342,12 +338,15 @@ return function(test: Test.Case)
 	end)
 
 	test("stateful draws require writable caller-owned progress", function()
-		local loot = DropTable.new({ { id = "Gem" } }, { pity = Pity.knockout({ "Gem" }, false) })
+		local loot = DropTable.new(
+			{ { id = "Gem" } },
+			{ pity = Pity.knockout({ pool = { "Gem" }, autoRefill = false }) }
+		)
 		expectError("require state", function()
-			loot:roll()
+			loot:roll(nil :: any)
 		end)
 		expectError("require state", function()
-			loot:rollBatch(1)
+			loot:rollBatch(1, nil :: any)
 		end)
 		expectError("roll state must be writable", function()
 			loot:roll(table.freeze(loot:createState()) :: any)
@@ -364,7 +363,7 @@ return function(test: Test.Case)
 			{ id = "Gold", weight = 1 },
 			{ id = "Gem", weight = 1, pityEligible = true },
 			{ id = "Pet", weight = 1, pityEligible = true },
-		}, { pity = Pity.hard(5) })
+		}, { pity = Pity.hard({ hardLimit = 5 }) })
 		local state = loot:restoreState({ pulls = 4 })
 		local rng = DropTable.newRandom(42)
 		local frozen = table.freeze(DropTable.newRandom(42))
@@ -396,7 +395,10 @@ return function(test: Test.Case)
 	end)
 
 	test("unknown knockout tickets leave progress and the RNG unchanged in single and batch rolls", function()
-		local loot = DropTable.new({ { id = "Gem" } }, { pity = Pity.knockout({ "Gem" }, false) })
+		local loot = DropTable.new(
+			{ { id = "Gem" } },
+			{ pity = Pity.knockout({ pool = { "Gem" }, autoRefill = false }) }
+		)
 		local state = loot:createState()
 		state.pulls = 7
 		local pool = { "Gem", "Foreign" }
@@ -451,7 +453,7 @@ return function(test: Test.Case)
 	end)
 
 	test("hard or soft pity requires positive-weight ordinary and eligible groups", function()
-		local options = { pity = Pity.hard(5) } :: DropTable.Options
+		local options = { pity = Pity.hard({ hardLimit = 5 }) } :: DropTable.Options
 		expectError("Pity requires ordinary and eligible rewards", function()
 			DropTable.new({ { id = "Gold", weight = 1 } }, options)
 		end)
@@ -470,7 +472,7 @@ return function(test: Test.Case)
 	end)
 
 	test("knockout configuration requires matching ticket IDs and rejects weights or pity flags", function()
-		local options = { pity = Pity.knockout({ "Gem" }) } :: DropTable.Options
+		local options = { pity = Pity.knockout({ pool = { "Gem" } }) } :: DropTable.Options
 		expectError("Knockout entries only use id and value", function()
 			DropTable.new({ { id = "Gem", weight = 1 } }, options)
 		end)
@@ -516,8 +518,8 @@ return function(test: Test.Case)
 			assert(math.abs(chance / (tinyWeight / (2 + tinyWeight)) - 1) < 1e-12, "incorrect rare reward rate")
 
 			-- Choose the rare column, then land below or above its threshold within the first 32-bit bucket.
-			local hit = assert(loot:roll(nil, scriptedRandom({ position - 1, 0, 0 })), "expected a reward")
-			local miss = assert(loot:roll(nil, scriptedRandom({ position - 1, 0, 0xFFFFFFFF })), "expected a reward")
+			local hit = loot:roll(scriptedRandom({ position - 1, 0, 0 }))
+			local miss = loot:roll(scriptedRandom({ position - 1, 0, 0xFFFFFFFF }))
 			equal(hit.id, rare.id)
 			assert(miss.id ~= rare.id, "expected to miss the rare reward")
 		end
@@ -528,7 +530,7 @@ return function(test: Test.Case)
 		local loot = DropTable.new({
 			{ id = "Gold", weight = 1 },
 			{ id = "Gem", weight = tinyWeight, pityEligible = true },
-		}, { pity = Pity.hard(5) })
+		}, { pity = Pity.hard({ hardLimit = 5 }) })
 		equal(loot:getRates()[2].chance, tinyWeight / (1 + tinyWeight))
 
 		local state = loot:createState()
@@ -545,7 +547,7 @@ return function(test: Test.Case)
 			{ id = "Gem", weight = 1, pityEligible = true },
 			{ id = "Gold", weight = 4 },
 			{ id = "Pet", weight = 3, pityEligible = true },
-		}, { pity = Pity.hard(4) })
+		}, { pity = Pity.hard({ hardLimit = 4 }) })
 		local fresh = loot:getRates()
 		equalArray({ fresh[1].chance, fresh[2].chance, fresh[3].chance }, { 0.125, 0.5, 0.375 })
 
@@ -576,8 +578,9 @@ return function(test: Test.Case)
 
 	test("knockout rates reflect remaining duplicate tickets and the refill policy", function()
 		for _, autoRefill in { true, false } do
+			local policy = Pity.knockout({ pool = { "Gold", "Gold", "Gem", "Pet" }, autoRefill = autoRefill })
 			local loot = DropTable.new({ { id = "Gem" }, { id = "Gold" }, { id = "Pet" } }, {
-				pity = Pity.knockout({ "Gold", "Gold", "Gem", "Pet" }, autoRefill),
+				pity = policy,
 			})
 			local fresh = loot:getRates()
 			equalArray({ fresh[1].chance, fresh[2].chance, fresh[3].chance }, { 0.25, 0.5, 0.25 })

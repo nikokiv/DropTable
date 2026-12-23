@@ -10,7 +10,7 @@ local expectError = Test.expectError
 
 return function(test: Test.Case)
 	test("hard pity guarantees exactly the configured pull and resets by default", function()
-		local policy = Pity.hard(3)
+		local policy = Pity.hard({ hardLimit = 3 })
 		local state = Pity.createState(policy)
 		local rng = Prng.new(42)
 		for pull = 1, 2 do
@@ -35,7 +35,7 @@ return function(test: Test.Case)
 	end)
 
 	test("a hard limit of one guarantees the first pull", function()
-		local policy = Pity.hard(1)
+		local policy = Pity.hard({ hardLimit = 1 })
 		local result = Pity.roll(policy, Pity.createState(policy), 0)
 		equal(result.hit, true)
 		equal(result.wasHardPity, true)
@@ -44,7 +44,7 @@ return function(test: Test.Case)
 
 	test("ordinary hard-policy hits respect resetOnHit and report the original pull", function()
 		for _, resetOnHit in { true, false } do
-			local policy = Pity.hard(5, resetOnHit)
+			local policy = Pity.hard({ hardLimit = 5, resetOnHit = resetOnHit })
 			local state: Pity.PityState = { pulls = 2 }
 			local rng = Prng.new(42)
 			rng:setState({ 1, 0, 0, 0 }) -- The next float is zero.
@@ -57,7 +57,7 @@ return function(test: Test.Case)
 	end)
 
 	test("hard pity remains active at and beyond the limit when resetOnHit is false", function()
-		local policy = Pity.hard(2, false)
+		local policy = Pity.hard({ hardLimit = 2, resetOnHit = false })
 		local state: Pity.PityState = { pulls = 1 }
 		for pull = 2, 4 do
 			local result = Pity.roll(policy, state, 0)
@@ -73,7 +73,7 @@ return function(test: Test.Case)
 		local rng = Prng.new(42)
 		local chance = Prng.new(42):nextFloat()
 		local state = Pity.createState()
-		local result = Pity.roll(Pity.hard(4), state, chance, rng)
+		local result = Pity.roll(Pity.hard({ hardLimit = 4 }), state, chance, rng)
 		equal(result.hit, false)
 		equal(state.pulls, 1)
 	end)
@@ -212,7 +212,7 @@ return function(test: Test.Case)
 	test("pity policies reject invalid and unsafe pull limits", function()
 		for _, invalid in { -1, 0, 1.5, 0 / 0, math.huge, 2 ^ 53 } do
 			expectError("hardLimit", function()
-				Pity.hard(invalid)
+				Pity.hard({ hardLimit = invalid })
 			end)
 			expectError("hardLimit", function()
 				Pity.soft({ softStart = 1, hardLimit = invalid })
@@ -228,7 +228,7 @@ return function(test: Test.Case)
 		end
 
 		local largestSafeLimit = 2 ^ 53 - 1
-		equal(Pity.hard(largestSafeLimit).hardLimit, largestSafeLimit)
+		equal(Pity.hard({ hardLimit = largestSafeLimit }).hardLimit, largestSafeLimit)
 	end)
 
 	test("soft step validation enforces the probability bounds", function()
@@ -241,7 +241,7 @@ return function(test: Test.Case)
 	end)
 
 	test("invalid base chance is rejected even at the hard limit", function()
-		local policy = Pity.hard(3)
+		local policy = Pity.hard({ hardLimit = 3 })
 		local rng = Prng.new(42)
 		local previousRngState = rng:getState()
 		for _, invalid in { -0.01, 1.01, 0 / 0, math.huge, -math.huge } do
@@ -256,29 +256,29 @@ return function(test: Test.Case)
 
 	test("policies are frozen and knockout templates are copied", function()
 		local input = { "Gold", "Gem" }
-		local policy = Pity.knockout(input)
-		assert(table.isfrozen(Pity.hard(2)), "expected a frozen hard policy")
+		local policy = Pity.knockout({ pool = input })
+		assert(table.isfrozen(Pity.hard({ hardLimit = 2 })), "expected a frozen hard policy")
 		assert(table.isfrozen(Pity.soft({ softStart = 1, hardLimit = 2 })), "expected a frozen soft policy")
 		assert(table.isfrozen(policy), "expected a frozen knockout policy")
 		assert(table.isfrozen(policy.pool), "expected a frozen knockout template")
 		input[1] = "Coin"
 		equalArray(policy.pool, { "Gold", "Gem" })
 		expectError("knockout pool cannot be empty", function()
-			Pity.knockout({})
+			Pity.knockout({ pool = {} })
 		end)
 	end)
 
 	test("knockout rejects pools with missing slots or invalid items", function()
 		expectError("knockout pool must be a dense array of strings", function()
-			Pity.knockout({ [1] = "Gold", [3] = "Gem" })
+			Pity.knockout({ pool = { [1] = "Gold", [3] = "Gem" } })
 		end)
 		expectError("knockout pool must be a dense array of strings", function()
-			Pity.knockout({ "Gold", 42 :: any })
+			(Pity.knockout :: any)({ pool = { "Gold", 42 } })
 		end)
 	end)
 
 	test("state creation and reset use independent knockout pools", function()
-		local policy = Pity.knockout({ "Gold", "Gem" })
+		local policy = Pity.knockout({ pool = { "Gold", "Gem" } })
 		local first = Pity.createState(policy)
 		local second = Pity.createState(policy)
 		local modifiedPool = assert(first.remainingPool, "expected a knockout pool")
@@ -291,14 +291,14 @@ return function(test: Test.Case)
 		equal(first.pulls, 0)
 		equalArray(assert(first.remainingPool, "expected a reset knockout pool"), { "Gold", "Gem" })
 		equal(#modifiedPool, 1)
-		Pity.resetState(Pity.hard(5), first)
+		Pity.resetState(Pity.hard({ hardLimit = 5 }), first)
 		equal(first.pulls, 0)
 		equal(first.remainingPool, nil)
 		equal(Pity.createState().remainingPool, nil)
 	end)
 
 	test("knockout draws each entry once per cycle and refills only on the next draw", function()
-		local policy = Pity.knockout({ "Gold", "Gem", "Pet" })
+		local policy = Pity.knockout({ pool = { "Gold", "Gem", "Pet" } })
 		local state = Pity.createState(policy)
 		local rng = Prng.new(42)
 		for cycle = 1, 2 do
@@ -319,7 +319,7 @@ return function(test: Test.Case)
 	end)
 
 	test("knockout counts duplicate tickets individually", function()
-		local policy = Pity.knockout({ "Gold", "Gem", "Gold" })
+		local policy = Pity.knockout({ pool = { "Gold", "Gem", "Gold" } })
 		local state = Pity.createState(policy)
 		local rng = Prng.new(42)
 		local counts = { Gold = 0, Gem = 0 } :: { [string]: number }
@@ -332,7 +332,7 @@ return function(test: Test.Case)
 	end)
 
 	test("a restored knockout state starts from its saved pool", function()
-		local policy = Pity.knockout({ "Gold", "Gem", "Pet" }, false)
+		local policy = Pity.knockout({ pool = { "Gold", "Gem", "Pet" }, autoRefill = false })
 		local state: Pity.PityState = { pulls = 2, remainingPool = { "Gem" } }
 		local rng = Prng.new(42)
 		local previousRngState = rng:getState()
@@ -353,7 +353,7 @@ return function(test: Test.Case)
 	end)
 
 	test("a missing knockout state pool initializes on the first draw", function()
-		local policy = Pity.knockout({ "Pet" }, false)
+		local policy = Pity.knockout({ pool = { "Pet" }, autoRefill = false })
 		local state = Pity.createState()
 		equal(Pity.getRemaining(policy, state), 1)
 		equal(state.remainingPool, nil)
@@ -365,7 +365,7 @@ return function(test: Test.Case)
 	end)
 
 	test("hard preview reports base chance and the next guarantee at the right pulls", function()
-		local policy = Pity.hard(4)
+		local policy = Pity.hard({ hardLimit = 4 })
 		local state = Pity.createState(policy)
 		for index, pulls in { 0, 2, 3, 4, 8 } do
 			state.pulls = pulls
@@ -400,7 +400,7 @@ return function(test: Test.Case)
 
 	test("chance previews require a valid base chance and accept zero", function()
 		local state = Pity.createState()
-		for _, policy in { Pity.hard(3), Pity.soft({ softStart = 1, hardLimit = 3 }) } do
+		for _, policy in { Pity.hard({ hardLimit = 3 }), Pity.soft({ softStart = 1, hardLimit = 3 }) } do
 			expectError("baseChance is required", function()
 				Pity.preview(policy, state)
 			end)
@@ -415,7 +415,7 @@ return function(test: Test.Case)
 
 	test("knockout preview distinguishes missing, active, and exhausted pools", function()
 		for _, autoRefill in { true, false } do
-			local policy = Pity.knockout({ "Gold", "Gem" }, autoRefill)
+			local policy = Pity.knockout({ pool = { "Gold", "Gem" }, autoRefill = autoRefill })
 			local state = Pity.createState()
 			local fresh = Pity.preview(policy, state)
 			assert(fresh.kind == "Knockout", "expected knockout preview")
@@ -446,7 +446,7 @@ return function(test: Test.Case)
 	end)
 
 	test("restore uses fresh state for nil and preserves hard and soft pull counts", function()
-		for _, policy in { Pity.hard(3), Pity.soft({ softStart = 1, hardLimit = 3 }) } do
+		for _, policy in { Pity.hard({ hardLimit = 3 }), Pity.soft({ softStart = 1, hardLimit = 3 }) } do
 			local fresh = Pity.restoreState(policy, nil)
 			equal(fresh.pulls, 0)
 			equal(fresh.remainingPool, nil)
@@ -463,7 +463,7 @@ return function(test: Test.Case)
 
 	test("restore keeps missing and exhausted knockout pools distinct", function()
 		for _, refill in { true, false } do
-			local policy = Pity.knockout({ "Gold", "Gem" }, refill)
+			local policy = Pity.knockout({ pool = { "Gold", "Gem" }, autoRefill = refill })
 			for _, state in { Pity.restoreState(policy, nil), Pity.restoreState(policy, { pulls = 4 }) } do
 				equalArray(assert(state.remainingPool, "expected full pool"), { "Gold", "Gem" })
 			end
@@ -485,7 +485,7 @@ return function(test: Test.Case)
 	end)
 
 	test("restore preserves knockout order and duplicate entries in a writable copy", function()
-		local policy = Pity.knockout({ "Gold", "Gem", "Gold", "Pet" })
+		local policy = Pity.knockout({ pool = { "Gold", "Gem", "Gold", "Pet" } })
 		local savedPool = table.freeze({ "Gem", "Gold", "Gold" })
 		local saved = table.freeze({ pulls = 1, remainingPool = savedPool })
 		local state = Pity.restoreState(policy, saved)
@@ -500,7 +500,7 @@ return function(test: Test.Case)
 	end)
 
 	test("restore rejects malformed snapshots and invalid pull counts", function()
-		local policy = Pity.hard(5)
+		local policy = Pity.hard({ hardLimit = 5 })
 		expectError("saved pity state must be a table", function()
 			Pity.restoreState(policy, false)
 		end)
@@ -516,7 +516,7 @@ return function(test: Test.Case)
 	end)
 
 	test("restore rejects knockout pools with invalid shape, names, or counts", function()
-		local policy = Pity.knockout({ "Gold", "Gold", "Gem" })
+		local policy = Pity.knockout({ pool = { "Gold", "Gold", "Gem" } })
 		for _, pool in { "Gold", { 42 }, { [1] = "Gold", [3] = "Gem" }, { extra = "Gold" } } do
 			expectError("saved remainingPool must be a dense array of strings", function()
 				Pity.restoreState(policy, { pulls = 1, remainingPool = pool })
@@ -528,7 +528,7 @@ return function(test: Test.Case)
 			end)
 		end
 		expectError("saved remainingPool is only valid for knockout", function()
-			Pity.restoreState(Pity.hard(3), { pulls = 1, remainingPool = {} })
+			Pity.restoreState(Pity.hard({ hardLimit = 3 }), { pulls = 1, remainingPool = {} })
 		end)
 	end)
 end

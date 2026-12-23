@@ -7,9 +7,22 @@ local Tables = require("@self/DropTable")
 export type Entry<T> = Tables.Entry<T>
 export type Options = Tables.Options
 export type DropTable<T> = Tables.DropTable<T>
+export type WeightedTable<T> = Tables.WeightedTable<T>
+export type PityTable<T> = Tables.PityTable<T>
+export type KnockoutTable<T> = Tables.KnockoutTable<T>
+export type RefillingKnockoutTable<T> = Tables.RefillingKnockoutTable<T>
+export type FiniteKnockoutTable<T> = Tables.FiniteKnockoutTable<T>
 export type RollResult<T> = Tables.RollResult<T>
+export type WeightedRollResult<T> = Tables.WeightedRollResult<T>
+export type PityRollResult<T> = Tables.PityRollResult<T>
+export type KnockoutRollResult<T> = Tables.KnockoutRollResult<T>
 export type RollFailure = Tables.RollFailure
 export type RewardRate<T> = Tables.RewardRate<T>
+export type PityState = Pity.PityState
+export type Prng = Prng.Prng
+export type HardConfig = Pity.HardConfig
+export type SoftConfig = Pity.SoftConfig
+export type KnockoutConfig = Pity.KnockoutConfig
 
 --[=[
 	@class DropTable
