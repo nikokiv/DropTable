@@ -1,8 +1,9 @@
 --!strict
 
+local AliasSpec = require("./Alias.spec")
 local InitSpec = require("./Init.spec")
 local PitySpec = require("./Pity.spec")
 local PrngSpec = require("./Prng.spec")
 local Test = require("./Test")
 
-Test.run({ InitSpec, PrngSpec, PitySpec })
+Test.run({ InitSpec, PrngSpec, PitySpec, AliasSpec })
