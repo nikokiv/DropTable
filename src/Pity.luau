@@ -2,6 +2,7 @@
 --!native
 
 local Knockout = require("./Knockout")
+local Limits = require("./Limits")
 local Prng = require("./Prng")
 
 export type Prng = Prng.Prng
@@ -11,6 +12,8 @@ export type PityCurve = (pullCount: number, baseChance: number) -> number
 export type HardConfig = {
 	read hardLimit: number,
 	read resetOnHit: boolean?,
+	read resetOnGuarantee: boolean?,
+	read baseChance: number?,
 }
 
 export type SoftConfig = {
@@ -19,11 +22,14 @@ export type SoftConfig = {
 	read softStep: number?,
 	read curve: PityCurve?,
 	read resetOnHit: boolean?,
+	read resetOnGuarantee: boolean?,
+	read baseChance: number?,
 }
 
-type KnockoutPoolConfig = { read pool: { read [number]: string } }
+type TicketSource = { read [number]: string } | "Entries"
+
 type KnockoutConfigWithRefill<Refill> = {
-	read pool: { read [number]: string },
+	read pool: TicketSource,
 	read autoRefill: Refill,
 }
 
@@ -33,6 +39,8 @@ export type HardPityPolicy = {
 	read kind: "Hard",
 	read hardLimit: number,
 	read resetOnHit: boolean,
+	read resetOnGuarantee: boolean?,
+	read baseChance: number?,
 }
 
 export type SoftPityPolicy = {
@@ -42,6 +50,8 @@ export type SoftPityPolicy = {
 	read softStep: number?,
 	read curve: PityCurve?,
 	read resetOnHit: boolean,
+	read resetOnGuarantee: boolean?,
+	read baseChance: number?,
 }
 
 export type KnockoutPolicy<Refill = boolean> = {
@@ -128,8 +138,32 @@ export type PityPreview = ChancePreview | KnockoutPreview
 ]=]
 local Pity = {}
 
-local MAX_SAFE_INTEGER = 2 ^ 53 - 1
+local MAX_SAFE_INTEGER = Limits.maxPulls
 local MAX_CHANCE_BELOW_ONE = 1 - 2 ^ -53
+local policies: { [PityPolicy]: boolean } = setmetatable({}, { __mode = "k" })
+
+local function registerPolicy<T>(policy: T): T
+	policies[(policy :: unknown) :: PityPolicy] = true
+	return policy
+end
+
+function Pity.isPolicy(policy: PityPolicy): boolean
+	return policies[policy] == true
+end
+
+local function checkChanceConfig(config: HardConfig)
+	assert(config.resetOnHit == nil or type(config.resetOnHit) == "boolean", "resetOnHit must be a boolean")
+	assert(
+		config.resetOnGuarantee == nil or type(config.resetOnGuarantee) == "boolean",
+		"resetOnGuarantee must be a boolean"
+	)
+	assert(not (config.resetOnHit == true and config.resetOnGuarantee == true), "Choose one pity reset rule")
+	local chance = config.baseChance
+	assert(
+		chance == nil or (type(chance) == "number" and chance >= 0 and chance <= 1),
+		"baseChance must be between 0 and 1"
+	)
+end
 
 local function isNonnegativeSafeInteger(value: number): boolean
 	return value >= 0 and value <= MAX_SAFE_INTEGER and math.floor(value) == value
@@ -181,12 +215,14 @@ end
 type KnockoutConstructor =
 	((config: KnockoutConfigWithRefill<true>) -> KnockoutPolicy<true>)
 	& ((config: KnockoutConfigWithRefill<false>) -> KnockoutPolicy<false>)
-	& (<Config>(config: Config & KnockoutPoolConfig) -> KnockoutPolicy<KnockoutRefill<Config>>)
+	& (<Config>(config: Config & { read pool: TicketSource }) -> KnockoutPolicy<KnockoutRefill<Config>>)
 
 --[=[
 	Creates a frozen policy that uses the base chance until the hard limit.
 	The pull at the limit is a guaranteed hit. With resets disabled, later pulls stay guaranteed
 	until you call [Pity.resetState].
+	Use `resetOnGuarantee = true` to keep progress after an early hit.
+	A DropTable can use `baseChance = 0` to award eligible rewards only at the limit.
 
 	@within Pity
 	@param config -- The hard limit and optional reset behavior.
@@ -195,13 +231,15 @@ type KnockoutConstructor =
 function Pity.hard(config: HardConfig): HardPityPolicy
 	assert(type(config) == "table", "hard pity config must be a table")
 	assert(isPositiveSafeInteger(config.hardLimit), "hardLimit must be a positive safe integer")
-	assert(config.resetOnHit == nil or type(config.resetOnHit) == "boolean", "resetOnHit must be a boolean")
+	checkChanceConfig(config)
 
-	return table.freeze({
+	return registerPolicy(table.freeze({
 		kind = "Hard" :: "Hard",
 		hardLimit = config.hardLimit,
-		resetOnHit = config.resetOnHit ~= false,
-	})
+		resetOnHit = config.resetOnHit ~= false and config.resetOnGuarantee ~= true,
+		resetOnGuarantee = config.resetOnGuarantee,
+		baseChance = config.baseChance,
+	}))
 end
 
 --[=[
@@ -215,6 +253,8 @@ end
 	- `curve` optionally overrides the ramp and receives the next pull number and base chance.
 	  Its result is clamped to 0 through 1. Use a pure function so repeated previews agree with rolls.
 	- `resetOnHit` defaults to true. Any hit resets the pull count when enabled.
+	- `resetOnGuarantee` preserves progress after early hits and resets on the hard guarantee.
+	- `baseChance` overrides the chance a DropTable derives from weights.
 
 	```lua
 	local policy = DropTable.Pity.soft({ softStart = 20, hardLimit = 50 })
@@ -229,43 +269,53 @@ function Pity.soft(config: SoftConfig): SoftPityPolicy
 	assert(isPositiveSafeInteger(config.softStart), "softStart must be a positive safe integer")
 	assert(isPositiveSafeInteger(config.hardLimit), "hardLimit must be a positive safe integer")
 	assert(config.hardLimit > config.softStart, "hardLimit must be strictly greater than softStart")
-	assert(config.resetOnHit == nil or type(config.resetOnHit) == "boolean", "resetOnHit must be a boolean")
+	checkChanceConfig(config)
 
 	if config.softStep ~= nil then
-		assert(config.softStep >= 0 and config.softStep <= 1, "softStep must be between 0 and 1")
+		assert(
+			type(config.softStep) == "number" and config.softStep >= 0 and config.softStep <= 1,
+			"softStep must be between 0 and 1"
+		)
 	end
+	assert(config.curve == nil or type(config.curve) == "function", "curve must be a function")
 
-	return table.freeze({
+	return registerPolicy(table.freeze({
 		kind = "Soft" :: "Soft",
 		softStart = config.softStart,
 		hardLimit = config.hardLimit,
 		softStep = config.softStep,
 		curve = config.curve,
-		resetOnHit = config.resetOnHit ~= false,
-	})
+		resetOnHit = config.resetOnHit ~= false and config.resetOnGuarantee ~= true,
+		resetOnGuarantee = config.resetOnGuarantee,
+		baseChance = config.baseChance,
+	}))
 end
 
 --[=[
 	Creates a frozen policy that draws entries without replacement.
 	Each entry occupies one slot, so repeated names act as separate tickets.
+	Use `pool = "Entries"` to take ticket counts from a DropTable's entries.
 	A refill happens when you try to draw from an exhausted pool.
 
 	@within Pity
 	@function knockout
-	@param config -- The ticket pool and optional refill behavior.
+	@param config KnockoutConfig -- The ticket pool and optional refill behavior.
 	@return KnockoutPolicy -- A policy for [Pity.rollKnockout].
 ]=]
 local function knockout(config: KnockoutConfig): KnockoutPolicy
 	assert(type(config) == "table", "knockout config must be a table")
 	assert(config.autoRefill == nil or type(config.autoRefill) == "boolean", "autoRefill must be a boolean")
-	local items = copyStringArray(config.pool, "knockout pool must be a dense array of strings")
-	assert(#items > 0, "knockout pool cannot be empty")
+	local items: { string } = {}
+	if config.pool ~= "Entries" then
+		items = copyStringArray(config.pool, "knockout pool must be a dense array of strings")
+		assert(#items > 0, "knockout pool cannot be empty")
+	end
 
-	return table.freeze({
+	return registerPolicy(table.freeze({
 		kind = "Knockout" :: "Knockout",
 		pool = table.freeze(items),
 		autoRefill = config.autoRefill ~= false,
-	})
+	}))
 end
 
 Pity.knockout = (knockout :: unknown) :: KnockoutConstructor
@@ -382,7 +432,7 @@ end
 function Pity.getNextChance(policy: HardPityPolicy | SoftPityPolicy, state: PityState, baseChance: number): number
 	assert(baseChance >= 0 and baseChance <= 1, "baseChance must be between 0 and 1")
 
-	local nextPull = state.pulls + 1
+	local nextPull = math.min(state.pulls + 1, MAX_SAFE_INTEGER)
 	if nextPull >= policy.hardLimit then
 		return 1
 	end
@@ -427,13 +477,13 @@ function Pity.roll(
 	baseChance: number,
 	rng: Prng?
 ): RollResult
-	local nextPull = state.pulls + 1
+	local nextPull = math.min(state.pulls + 1, MAX_SAFE_INTEGER)
 	local chance = Pity.getNextChance(policy, state, baseChance)
 	local wasHardPity = nextPull >= policy.hardLimit
 	local hit = chance == 1 or (chance > 0 and Prng.testChance(rng or Prng.new(), chance))
 
 	if hit then
-		state.pulls = if policy.resetOnHit then 0 else nextPull
+		state.pulls = if policy.resetOnHit or (wasHardPity and policy.resetOnGuarantee) then 0 else nextPull
 	else
 		state.pulls = nextPull
 	end

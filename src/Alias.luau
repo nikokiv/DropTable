@@ -14,12 +14,6 @@ export type AliasSampler = {
 	read sampleIndex: (self: AliasSampler, rng: Prng?) -> number,
 }
 
-export type MapSampler<T> = {
-	read sampler: AliasSampler,
-	read keys: { read [number]: T },
-	read sample: (self: MapSampler<T>, rng: Prng?) -> T,
-}
-
 local Alias = {}
 Alias.__index = Alias
 
@@ -135,29 +129,6 @@ function Alias.sampleIndex(self: AliasSampler, rng: Prng?): number
 	end
 
 	return self.alias[index]
-end
-
--- Convenience wrapper for sampling directly from a { [item]: weight } dictionary
-function Alias.fromMap<T>(weightMap: { [T]: number }): MapSampler<T>
-	local keys: { T } = {}
-	local weights: { number } = {}
-
-	for key, weight in weightMap do
-		table.insert(keys, key)
-		table.insert(weights, weight)
-	end
-
-	local sampler = Alias.new(weights)
-	local frozenKeys = table.freeze(keys)
-
-	return table.freeze({
-		sampler = sampler,
-		keys = frozenKeys,
-		sample = function(_self: MapSampler<T>, rng: Prng?): T
-			local idx = sampler:sampleIndex(rng)
-			return frozenKeys[idx]
-		end,
-	})
 end
 
 return Alias

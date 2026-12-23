@@ -371,7 +371,7 @@ return function(test: Test.Case)
 			loot:roll(state, frozen :: any)
 		end)
 		-- Fail after determining that the guarantee applies, during reward selection.
-		rng.nextUint32 = function()
+		rng.nextUint32 = function(_self): number
 			error("draw failed")
 		end
 		local before = rng:getState()
@@ -382,7 +382,7 @@ return function(test: Test.Case)
 		equalArray(rng:getState(), before)
 
 		local rejectingRng = DropTable.newRandom(42)
-		rejectingRng.setState = function()
+		rejectingRng.setState = function(_self, _state): ()
 			error("RNG commit failed")
 		end
 		expectError("RNG commit failed", function()
@@ -445,7 +445,7 @@ return function(test: Test.Case)
 			end)
 		end
 		expectError("entry weight must be a finite number", function()
-			DropTable.new({ { id = "Gem" } })
+			DropTable.new({ { id = "Gem" } } :: any)
 		end)
 		expectError("Total weight must be greater than 0", function()
 			DropTable.new({ { id = "Gem", weight = 0 } })

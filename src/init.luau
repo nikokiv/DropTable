@@ -2,6 +2,7 @@
 
 local Pity = require("@self/Pity")
 local Prng = require("@self/Prng")
+local Snapshot = require("@self/Snapshot")
 local Tables = require("@self/DropTable")
 
 export type Entry<T> = Tables.Entry<T>
@@ -23,6 +24,7 @@ export type Prng = Prng.Prng
 export type HardConfig = Pity.HardConfig
 export type SoftConfig = Pity.SoftConfig
 export type KnockoutConfig = Pity.KnockoutConfig
+export type StateSnapshot = Snapshot.StateSnapshot
 
 --[=[
 	@class DropTable

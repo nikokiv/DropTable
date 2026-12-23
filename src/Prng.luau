@@ -8,15 +8,17 @@ local UINT32_SIZE = 0x100000000
 local UINT32_MAX = UINT32_SIZE - 1
 local MAX_SAFE_INTEGER = 2 ^ 53 - 1
 
-export type Prng = typeof(setmetatable(
-	{} :: {
-		_s0: number,
-		_s1: number,
-		_s2: number,
-		_s3: number,
-	},
-	Prng
-))
+export type Prng = {
+	_s0: number,
+	_s1: number,
+	_s2: number,
+	_s3: number,
+	nextUint32: (self: Prng) -> number,
+	read nextFloat: (self: Prng) -> number,
+	read nextInt: (self: Prng, min: number, max: number) -> number,
+	getState: (self: Prng) -> { number },
+	setState: (self: Prng, state: { number }) -> (),
+}
 
 -- Exact 32-bit unsigned multiplication (only needed for 32-bit x 32-bit constants in SplitMix32)
 local function mul32(a: number, b: number): number
@@ -65,12 +67,12 @@ function Prng.new(seed: number?): Prng
 		s0 = 1
 	end
 
-	return setmetatable({
+	return (setmetatable({
 		_s0 = s0,
 		_s1 = s1,
 		_s2 = s2,
 		_s3 = s3,
-	}, Prng)
+	}, Prng) :: unknown) :: Prng
 end
 
 function Prng.nextUint32(self: Prng): number

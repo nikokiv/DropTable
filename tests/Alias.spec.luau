@@ -132,43 +132,4 @@ return function(test: Test.Case)
 			assert(math.abs(counts[index] - expected) < 500, "unexpected weighted sampling frequency")
 		end
 	end)
-
-	test("map sampler keeps key-to-weight alignment and copies the input map", function()
-		local weights: { [string]: number } = { Gold = 1, Gem = 3, Pet = 0 }
-		local sampler = Alias.fromMap(weights)
-		assert(table.isfrozen(sampler), "expected a frozen map sampler")
-		assert(table.isfrozen(sampler.keys), "expected frozen sampler keys")
-		equal(sampler.sampler.totalWeight, 4)
-		equal(#sampler.keys, 3)
-		weights.Gold = 0
-		weights.Pet = 100
-
-		local rng = Prng.new(2026)
-		local counts = { Gold = 0, Gem = 0, Pet = 0 } :: { [string]: number }
-		for _ = 1, 20_000 do
-			local key = sampler:sample(rng)
-			counts[key] += 1
-		end
-		equal(counts.Pet, 0)
-		assert(math.abs(counts.Gem - 15_000) < 350, "unexpected map sampling frequency")
-	end)
-
-	test("map sampling supports non-string keys by identity", function()
-		local item = {}
-		local sampler = Alias.fromMap({ [item] = 2 })
-		equal(sampler:sample(Prng.new(42)), item)
-		equal(Alias.fromMap({ [false] = 1, [true] = 0 }):sample(), false)
-	end)
-
-	test("map sampler rejects empty and invalid maps", function()
-		expectError("weights array cannot be empty", function()
-			Alias.fromMap({})
-		end)
-		expectError("Total weight must be greater than 0", function()
-			Alias.fromMap({ Gold = 0, Gem = 0 })
-		end)
-		expectError("Weights must be finite numbers >= 0", function()
-			Alias.fromMap({ Gold = 1, Gem = -1 })
-		end)
-	end)
 end
