@@ -1,0 +1,7 @@
+# DropTable
+
+> A Luau loot-table package for Roblox with weighted rolls, hard and soft pity, knockout tickets, and single-roll and batch odds.
+
+- [Usage guide](https://nikokiv.github.io/DropTable/docs/intro): Configuration, odds, and saved progress.
+- [DropTable API](https://nikokiv.github.io/DropTable/api/DropTable): Constructors, rolls, state, and probability queries.
+- [Pity API](https://nikokiv.github.io/DropTable/api/Pity): Hard, soft, and knockout policies.
