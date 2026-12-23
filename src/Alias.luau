@@ -10,6 +10,7 @@ export type AliasSampler = {
 	totalWeight: number,
 	read prob: { read [number]: number },
 	read alias: { read [number]: number },
+	read chances: { read [number]: number },
 	read sampleIndex: (self: AliasSampler, rng: Prng?) -> number,
 }
 
@@ -75,7 +76,7 @@ function Alias.new(weights: { number }): AliasSampler
 		prob[s] = scaled[s]
 		alias[s] = l
 
-		local remainder = (scaled[l] + scaled[s]) - 1
+		local remainder = (scaled[l] - 1) + scaled[s]
 		scaled[l] = remainder
 
 		if remainder < 1 then
@@ -100,15 +101,27 @@ function Alias.new(weights: { number }): AliasSampler
 		prob[s] = 1
 	end
 
+	-- Report the mass actually represented by the finished lookup table.
+	local chances = table.create(n, 0)
+	for i = 1, n do
+		local alternate = alias[i]
+		chances[i] += prob[i]
+		chances[alternate] += 1 - prob[i]
+	end
+	for i = 1, n do
+		chances[i] /= n
+	end
+
 	return setmetatable({
 		count = n,
 		totalWeight = totalWeight,
 		prob = table.freeze(prob),
 		alias = table.freeze(alias),
+		chances = table.freeze(chances),
 	}, Alias)
 end
 
--- Samples an index in [1, count] in O(1) time using a single PRNG draw
+-- Choose an unbiased column, then sample its threshold independently.
 function Alias.sampleIndex(self: AliasSampler, rng: Prng?): number
 	local n = self.count
 	if n == 1 then
@@ -116,16 +129,8 @@ function Alias.sampleIndex(self: AliasSampler, rng: Prng?): number
 	end
 
 	local prng = rng or Prng.new()
-	local u = prng:nextFloat() * n
-	local index = math.floor(u) + 1
-
-	-- Guard against rare float edge case where u == n
-	if index > n then
-		index = n
-	end
-
-	local fraction = u - (index - 1)
-	if fraction < self.prob[index] then
+	local index = prng:nextInt(1, n)
+	if Prng.testChance(prng, self.prob[index]) then
 		return index
 	end
 

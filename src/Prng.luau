@@ -97,6 +97,21 @@ function Prng.nextFloat(self: Prng): number
 	return self:nextUint32() / UINT32_SIZE
 end
 
+-- Compare against the binary digits of the chance, drawing another word only
+-- when the current word lands in the bucket containing the threshold.
+function Prng.testChance(self: Prng, chance: number): boolean
+	while chance > 0 and chance < 1 do
+		local scaled = chance * UINT32_SIZE
+		local threshold = math.floor(scaled)
+		local draw = self:nextUint32()
+		if draw ~= threshold then
+			return draw < threshold
+		end
+		chance = scaled - threshold
+	end
+	return chance == 1
+end
+
 local function isSafeInteger(value: number): boolean
 	return type(value) == "number" and math.abs(value) <= MAX_SAFE_INTEGER and math.floor(value) == value
 end

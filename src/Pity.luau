@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Knockout = require("./Knockout")
 local Prng = require("./Prng")
 
 export type Prng = Prng.Prng
@@ -63,11 +64,7 @@ export type RollResult = {
 	.remaining number -- Entries left after the draw.
 	.refilled boolean -- Whether the draw first refilled an exhausted pool.
 ]=]
-export type KnockoutResult = {
-	item: string,
-	remaining: number,
-	refilled: boolean,
-}
+export type KnockoutResult = Knockout.Result
 
 --[=[
 	@interface ChancePreview
@@ -112,7 +109,6 @@ local Pity = {}
 
 local MAX_SAFE_INTEGER = 2 ^ 53 - 1
 local MAX_CHANCE_BELOW_ONE = 1 - 2 ^ -53
-local FLOAT_STEP = 2 ^ -32
 
 local function isNonnegativeSafeInteger(value: number): boolean
 	return value >= 0 and value <= MAX_SAFE_INTEGER and math.floor(value) == value
@@ -389,16 +385,7 @@ function Pity.roll(
 	local nextPull = state.pulls + 1
 	local chance = Pity.getNextChance(policy, state, baseChance)
 	local wasHardPity = nextPull >= policy.hardLimit
-	local hit = chance == 1
-	if not hit then
-		local prng = rng or Prng.new()
-		local draw = prng:nextFloat()
-		hit = draw < chance
-		if hit and draw == 1 - FLOAT_STEP then
-			-- Sample within the final 32-bit bucket so a chance just below one can still miss.
-			hit = prng:nextFloat() < (chance - draw) / FLOAT_STEP
-		end
-	end
+	local hit = chance == 1 or (chance > 0 and Prng.testChance(rng or Prng.new(), chance))
 
 	if hit then
 		state.pulls = if policy.resetOnHit then 0 else nextPull
@@ -425,38 +412,9 @@ end
 	@return KnockoutResult -- The item, entries left, and refill status.
 ]=]
 function Pity.rollKnockout(policy: KnockoutPolicy, state: PityState, rng: Prng?): KnockoutResult
-	local prng = rng or Prng.new()
-
-	if not state.remainingPool then
-		state.remainingPool = copyPolicyPool(policy)
-	end
-
-	local pool = state.remainingPool :: { string }
-	local refilled = false
-
-	if #pool == 0 then
-		assert(policy.autoRefill, "Knockout pool is empty and autoRefill is disabled")
-		for i, item in policy.pool do
-			pool[i] = item
-		end
-		refilled = true
-	end
-
-	local index = prng:nextInt(1, #pool)
-	local picked = pool[index]
-
-	-- O(1) swap-remove
-	local lastIndex = #pool
-	pool[index] = pool[lastIndex]
-	pool[lastIndex] = nil
-
-	state.pulls += 1
-
-	return {
-		item = picked,
-		remaining = #pool,
-		refilled = refilled,
-	}
+	local result, index = Knockout.draw(policy, state, rng)
+	Knockout.commit(policy, state, result, index)
+	return result
 end
 
 --[=[

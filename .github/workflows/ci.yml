@@ -42,6 +42,9 @@ jobs:
       - name: Run unit tests (Lune)
         run: lune run tests/run.luau
 
+      - name: Smoke-test the Wally package (Lune)
+        run: lune run tests/package.luau
+
   docs:
     name: Build and deploy Moonwave
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

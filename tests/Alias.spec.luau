@@ -22,6 +22,7 @@ local function expectDistribution(weights: { number })
 
 	for index, weight in weights do
 		assert(math.abs(mass[index] - weight / sampler.totalWeight) < 1e-12, "alias mass differs from weight share")
+		assert(math.abs(mass[index] - sampler.chances[index]) < 1e-15, "reported mass differs from alias table")
 		if weight == 0 then
 			equal(mass[index], 0)
 		end
@@ -109,16 +110,14 @@ return function(test: Test.Case)
 		end
 	end)
 
-	test("an alias draw consumes one RNG word and reproduces with the same seed", function()
+	test("alias draws reproduce with the same seed and leave streams in the same state", function()
 		local sampler = Alias.new({ 1, 4, 2, 0, 6 })
 		local rng = Prng.new(42)
 		local replay = Prng.new(42)
-		local raw = Prng.new(42)
 		for _ = 1, 128 do
 			equal(sampler:sampleIndex(rng), sampler:sampleIndex(replay))
-			raw:nextUint32()
 		end
-		equalArray(rng:getState(), raw:getState())
+		equalArray(rng:getState(), replay:getState())
 	end)
 
 	test("weighted alias draws follow the expected distribution for a fixed seed", function()

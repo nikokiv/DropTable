@@ -1,6 +1,7 @@
 --!strict
 
 local Alias = require("./Alias")
+local Knockout = require("./Knockout")
 local Pity = require("./Pity")
 local Prng = require("./Prng")
 
@@ -70,7 +71,7 @@ export type RewardRate<T> = {
 type Reward<T> = {
 	id: string,
 	value: T?,
-	weight: number,
+	chanceInPool: number,
 	pityEligible: boolean,
 }
 
@@ -130,6 +131,14 @@ end
 
 local function newTable<T>(mode: Mode<T>, rewards: { Reward<T> }): DropTable<T>
 	return table.freeze(setmetatable({ _mode = mode, _rewards = rewards }, DropTable))
+end
+
+local function newWeightedPool<T>(rewards: { Reward<T> }, weights: { number }): WeightedPool<T>
+	local sampler = Alias.new(weights)
+	for index, reward in rewards do
+		reward.chanceInPool = sampler.chances[index]
+	end
+	return { rewards = rewards, sampler = sampler }
 end
 
 --[=[
@@ -200,7 +209,7 @@ function DropTable.new<E>(entries: { read [number]: E }, options: Options?): Dro
 		local reward: Reward<EntryValue<E>> = {
 			id = entry.id,
 			value = entry.value,
-			weight = weight or 0,
+			chanceInPool = 0,
 			pityEligible = entry.pityEligible == true,
 		}
 		rewards[entry.id] = reward
@@ -237,23 +246,20 @@ function DropTable.new<E>(entries: { read [number]: E }, options: Options?): Dro
 
 	if policy then
 		assert(#ordinaryWeights > 0 and #eligibleWeights > 0, "Pity requires ordinary and eligible rewards")
-		local ordinary = Alias.new(ordinaryWeights)
-		local eligible = Alias.new(eligibleWeights)
-		local total = ordinary.totalWeight + eligible.totalWeight
+		local ordinary = newWeightedPool(ordinaryRewards, ordinaryWeights)
+		local eligible = newWeightedPool(eligibleRewards, eligibleWeights)
+		local total = ordinary.sampler.totalWeight + eligible.sampler.totalWeight
 		assert(total < math.huge, "Total weight must be finite")
 		return newTable({
 			kind = "Pity",
 			policy = policy,
-			ordinary = { rewards = ordinaryRewards, sampler = ordinary },
-			eligible = { rewards = eligibleRewards, sampler = eligible },
-			baseChance = eligible.totalWeight / total,
+			ordinary = ordinary,
+			eligible = eligible,
+			baseChance = eligible.sampler.totalWeight / total,
 		}, orderedRewards)
 	end
 
-	return newTable(
-		{ kind = "Weighted", pool = { rewards = ordinaryRewards, sampler = Alias.new(ordinaryWeights) } },
-		orderedRewards
-	)
+	return newTable({ kind = "Weighted", pool = newWeightedPool(ordinaryRewards, ordinaryWeights) }, orderedRewards)
 end
 
 --[=[
@@ -345,15 +351,12 @@ function DropTable.getRates<T>(self: DropTable<T>, state: Pity.PityState?): { Re
 	elseif mode.kind == "Pity" then
 		local groupChance = Pity.getNextChance(mode.policy, state or Pity.createState(), mode.baseChance)
 		for index, reward in self._rewards do
-			local chance = if reward.pityEligible
-				then groupChance * (reward.weight / mode.eligible.sampler.totalWeight)
-				else (1 - groupChance) * (reward.weight / mode.ordinary.sampler.totalWeight)
+			local chance = (if reward.pityEligible then groupChance else 1 - groupChance) * reward.chanceInPool
 			rates[index] = { id = reward.id, value = reward.value, chance = chance }
 		end
 	else
-		local total = mode.pool.sampler.totalWeight
 		for index, reward in self._rewards do
-			rates[index] = { id = reward.id, value = reward.value, chance = reward.weight / total }
+			rates[index] = { id = reward.id, value = reward.value, chance = reward.chanceInPool }
 		end
 	end
 	return rates
@@ -376,7 +379,13 @@ local function checkRollState<T>(mode: Mode<T>, state: Pity.PityState?, count: n
 	return nil
 end
 
-local function rollOne<T>(mode: Mode<T>, state: Pity.PityState?, rng: Prng.Prng): RollResult<T>
+local function commitRng(rng: Prng.Prng?, staged: Prng.Prng)
+	if rng then
+		rng:setState(staged:getState())
+	end
+end
+
+local function rollOne<T>(mode: Mode<T>, state: Pity.PityState?, rng: Prng.Prng, liveRng: Prng.Prng?): RollResult<T>
 	if mode.kind == "Weighted" then
 		local reward = mode.pool.rewards[mode.pool.sampler:sampleIndex(rng)]
 		return { id = reward.id, value = reward.value }
@@ -384,15 +393,33 @@ local function rollOne<T>(mode: Mode<T>, state: Pity.PityState?, rng: Prng.Prng)
 
 	local activeState = assert(state, "DropTable rolls with pity require state")
 	if mode.kind == "Knockout" then
-		local knockout = Pity.rollKnockout(mode.policy, activeState, rng)
+		local knockout, index = Knockout.draw(mode.policy, activeState, rng)
 		local reward = mode.rewards[knockout.item]
-		return { id = reward.id, value = reward.value, knockout = knockout }
+		if reward == nil then
+			error("Knockout ticket has no DropTable entry: " .. knockout.item)
+		end
+		local result: RollResult<T> = { id = reward.id, value = reward.value, knockout = knockout }
+		commitRng(liveRng, rng)
+		Knockout.commit(mode.policy, activeState, knockout, index)
+		return result
 	end
 
-	local pity = Pity.roll(mode.policy, activeState, mode.baseChance, rng)
+	local progress: Pity.PityState = { pulls = activeState.pulls }
+	local pity = Pity.roll(mode.policy, progress, mode.baseChance, rng)
 	local pool = if pity.hit then mode.eligible else mode.ordinary
 	local reward = pool.rewards[pool.sampler:sampleIndex(rng)]
-	return { id = reward.id, value = reward.value, pity = pity }
+	local result: RollResult<T> = { id = reward.id, value = reward.value, pity = pity }
+	commitRng(liveRng, rng)
+	activeState.pulls = progress.pulls
+	return result
+end
+
+local function stageRng(rng: Prng.Prng?): Prng.Prng
+	assert(rng == nil or not table.isfrozen(rng), "DropTable RNG must be writable")
+	if rng then
+		return table.clone(rng)
+	end
+	return Prng.new()
 end
 
 --[=[
@@ -412,7 +439,10 @@ function DropTable.roll<T>(self: DropTable<T>, state: Pity.PityState?, rng: Prng
 	if failure then
 		return nil, failure
 	end
-	return rollOne(mode, state, rng or Prng.new()), nil
+	if mode.kind == "Weighted" then
+		return rollOne(mode, nil, rng or Prng.new()), nil
+	end
+	return rollOne(mode, state, stageRng(rng), rng), nil
 end
 
 --[=[
@@ -463,29 +493,22 @@ function DropTable.rollBatch<T>(
 	if failure then
 		return nil, failure
 	end
-	assert(rng == nil or not table.isfrozen(rng), "DropTable RNG must be writable")
+	local activeRng = stageRng(rng)
 
 	local activeState: Pity.PityState? = nil
 	if mode.kind ~= "Weighted" and state then
 		local pool = state.remainingPool
 		activeState = { pulls = state.pulls, remainingPool = if pool then table.clone(pool) else nil }
 	end
-	local activeRng = Prng.new(if rng then 0 else nil)
-	if rng then
-		activeRng:setState(rng:getState())
-	end
-
 	local results: { RollResult<T> } = {}
 	for index = 1, count do
 		results[index] = rollOne(mode, activeState, activeRng)
 	end
 
+	commitRng(rng, activeRng)
 	if state and activeState then
 		state.pulls = activeState.pulls
 		state.remainingPool = activeState.remainingPool
-	end
-	if rng then
-		rng:setState(activeRng:getState())
 	end
 	return results, nil
 end

@@ -1,12 +1,23 @@
 --!strict
 
 local DropTable = require("@src")
+local Prng = require("@src/Prng")
 local Test = require("./Test")
 
 local Pity = DropTable.Pity
 local equal = Test.equal
 local equalArray = Test.equalArray
 local expectError = Test.expectError
+
+local function scriptedRandom(words: { number }): Prng.Prng
+	local rng = DropTable.newRandom(42)
+	local index = 0
+	rng.nextUint32 = function()
+		index += 1
+		return assert(words[index], "unexpected random draw")
+	end
+	return rng
+end
 
 return function(test: Test.Case)
 	test("weighted table returns a typed reward value and supports omitted state and RNG", function()
@@ -348,6 +359,68 @@ return function(test: Test.Case)
 		equal(state.pulls, 0)
 	end)
 
+	test("a failed single roll leaves a hard guarantee available for retry", function()
+		local loot = DropTable.new({
+			{ id = "Gold", weight = 1 },
+			{ id = "Gem", weight = 1, pityEligible = true },
+			{ id = "Pet", weight = 1, pityEligible = true },
+		}, { pity = Pity.hard(5) })
+		local state = loot:restoreState({ pulls = 4 })
+		local rng = DropTable.newRandom(42)
+		local frozen = table.freeze(DropTable.newRandom(42))
+		expectError("RNG must be writable", function()
+			loot:roll(state, frozen :: any)
+		end)
+		-- Fail after determining that the guarantee applies, during reward selection.
+		rng.nextUint32 = function()
+			error("draw failed")
+		end
+		local before = rng:getState()
+		expectError("draw failed", function()
+			loot:roll(state, rng)
+		end)
+		equal(state.pulls, 4)
+		equalArray(rng:getState(), before)
+
+		local rejectingRng = DropTable.newRandom(42)
+		rejectingRng.setState = function()
+			error("RNG commit failed")
+		end
+		expectError("RNG commit failed", function()
+			loot:roll(state, rejectingRng)
+		end)
+		equal(state.pulls, 4)
+		local retry = assert(loot:roll(state, DropTable.newRandom(42)), "expected retry to succeed")
+		equal(assert(retry.pity).wasHardPity, true)
+		equal(state.pulls, 0)
+	end)
+
+	test("unknown knockout tickets leave progress and the RNG unchanged in single and batch rolls", function()
+		local loot = DropTable.new({ { id = "Gem" } }, { pity = Pity.knockout({ "Gem" }, false) })
+		local state = loot:createState()
+		state.pulls = 7
+		local pool = { "Gem", "Foreign" }
+		state.remainingPool = pool
+		local rng = DropTable.newRandom(42)
+		rng:setState({ 1, 0, 0, 0 }) -- The first draw selects Gem, then only Foreign is left.
+		local before = rng:getState()
+		expectError("Knockout ticket has no DropTable entry: Foreign", function()
+			loot:rollBatch(2, state, rng)
+		end)
+		equal(state.pulls, 7)
+		assert(state.remainingPool == pool, "failed batch replaced the pool")
+		equalArray(pool, { "Gem", "Foreign" })
+		equalArray(rng:getState(), before)
+
+		pool[1] = "Foreign"
+		expectError("Knockout ticket has no DropTable entry: Foreign", function()
+			loot:roll(state, rng)
+		end)
+		equal(state.pulls, 7)
+		equalArray(pool, { "Foreign", "Foreign" })
+		equalArray(rng:getState(), before)
+	end)
+
 	test("table rejects malformed entries, duplicate IDs, and unsupported weights", function()
 		expectError("entries cannot be empty", function()
 			DropTable.new({})
@@ -430,6 +503,41 @@ return function(test: Test.Case)
 		equal(rates[3].chance, 0.25)
 		rates[1].chance = 0
 		equal(loot:getRates()[1].chance, 0.75)
+	end)
+
+	test("a reported tiny weighted chance can hit or miss in every entry position", function()
+		local tinyWeight = 2 ^ -40
+		for position = 1, 3 do
+			local entries = { { id = "Gold", weight = 1 }, { id = "Gem", weight = 1 }, { id = "Pet", weight = 1 } }
+			local rare = entries[position]
+			rare.weight = tinyWeight
+			local loot = DropTable.new(entries)
+			local chance = loot:getRates()[position].chance
+			assert(math.abs(chance / (tinyWeight / (2 + tinyWeight)) - 1) < 1e-12, "incorrect rare reward rate")
+
+			-- Choose the rare column, then land below or above its threshold within the first 32-bit bucket.
+			local hit = assert(loot:roll(nil, scriptedRandom({ position - 1, 0, 0 })), "expected a reward")
+			local miss = assert(loot:roll(nil, scriptedRandom({ position - 1, 0, 0xFFFFFFFF })), "expected a reward")
+			equal(hit.id, rare.id)
+			assert(miss.id ~= rare.id, "expected to miss the rare reward")
+		end
+	end)
+
+	test("tiny pity odds refine a zero draw before deciding whether the roll hits", function()
+		local tinyWeight = 2 ^ -40
+		local loot = DropTable.new({
+			{ id = "Gold", weight = 1 },
+			{ id = "Gem", weight = tinyWeight, pityEligible = true },
+		}, { pity = Pity.hard(5) })
+		equal(loot:getRates()[2].chance, tinyWeight / (1 + tinyWeight))
+
+		local state = loot:createState()
+		local miss = assert(loot:roll(state, scriptedRandom({ 0, 0xFFFFFFFF })), "expected a reward")
+		equal(miss.id, "Gold")
+		equal(state.pulls, 1)
+		local hit = assert(loot:roll(state, scriptedRandom({ 0, 0 })), "expected a reward")
+		equal(hit.id, "Gem")
+		equal(state.pulls, 0)
 	end)
 
 	test("hard pity rates assign the entire guaranteed pull to eligible rewards by weight", function()

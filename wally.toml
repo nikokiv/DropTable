@@ -8,14 +8,5 @@ registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"
 homepage = "https://nikokiv.github.io/DropTable/"
 
-exclude = [
-    ".github",
-    ".vscode",
-    "tests",
-    "biome.json",
-    "rokit.toml",
-    "selene.toml",
-    "stylua.toml",
-    ".luaurc",
-    ".gitignore",
-]
+exclude = ["**"]
+include = ["default.project.json", "LICENSE", "wally.toml", "src", "src/**"]
