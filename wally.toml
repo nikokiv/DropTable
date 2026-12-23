@@ -6,6 +6,7 @@ license = "MIT"
 authors = ["nikokiv"]
 registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"
+homepage = "https://nikokiv.github.io/DropTable/"
 
 exclude = [
     ".github",
