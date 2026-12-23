@@ -3,7 +3,8 @@
   "files.exclude": {
     "**/.git": true,
     "**/.DS_Store": true,
-    "**/.lune": true
+    "**/.lune": true,
+    "**/build": true
   },
   "editor.formatOnSave": true,
   "editor.defaultFormatter": "biomejs.biome",
