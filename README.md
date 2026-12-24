@@ -19,6 +19,18 @@ end
 
 [Installation](https://nikokiv.github.io/DropTable/docs/installation) · [Examples](https://nikokiv.github.io/DropTable/docs/examples) · [API reference](https://nikokiv.github.io/DropTable/api/DropTable)
 
+## Why DropTable?
+
+Pet eggs, daily spins, class rerolls, and monster drops can all use the same rolling system. Give each feature its own rewards and rules, then use the same API to roll, preview the odds, and save player progress.
+
+**Show players the odds they'll actually roll with.** Soft pity raises the chance as misses build up, hard pity can guarantee a reward, and knockout pools remove rewards as their stock runs out. `getPreview()` uses the same odds calculation as the roll, so it can show the chances for that player's next draw. [Preview guide](https://nikokiv.github.io/DropTable/docs/previews)
+
+For paid random items, Roblox requires the actual numerical odds of all final outcomes before purchase, including when players spend currency they can buy with Robux. Use the preview to show current odds and account for any nested or repeated draws in the purchase. Your game also needs to enforce player eligibility through `PolicyService`. [Roblox's paid random items guidelines](https://create.roblox.com/docs/production/monetization/paid-random-items)
+
+- **Reuse reward pools.** A cave rat and a boss can share a rare gem pool while keeping their own everyday loot.
+- **Keep each player's progress separate.** Share one drop table across players and commit a player's new pity and stock after granting their reward.
+- **Replay a roll when debugging.** A seeded random stream lets you reproduce a sequence with the same table and starting state.
+
 ## Contribute
 
 Found a bug? A small drop table and the roll you expected help us reproduce it. If the issue depends on luck, include the seed and the calls you made. Docs fixes and new examples are welcome too. [Open an issue](https://github.com/nikokiv/DropTable/issues) or [send a pull request](https://github.com/nikokiv/DropTable/pulls).

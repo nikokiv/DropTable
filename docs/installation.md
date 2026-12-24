@@ -50,4 +50,4 @@ for _, reward in chest:roll() do
 end
 ```
 
-You should see either `Gold 100` or `Gem 1` in Output. Ready for something fluffier? Try the [pet egg](./examples.md#pet-egg).
+You should see either `Gold 100` or `Gem 1` in Output. Ready for something fluffier? Try the [pet egg](./examples.md#weighted-drops-and-batch-rolls).
