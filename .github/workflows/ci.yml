@@ -95,9 +95,7 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-moonwave-${{ env.MOONWAVE_VERSION }}-
 
       - name: Build Moonwave site
-        run: |
-          npx --yes --prefer-offline "moonwave@$MOONWAVE_VERSION" build --out-dir build
-          cp static/llms.txt build/llms.txt
+        run: npx --yes --prefer-offline "moonwave@$MOONWAVE_VERSION" build --out-dir build
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v5
