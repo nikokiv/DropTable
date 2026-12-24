@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/nikokiv/DropTable/blob/f43436b4d48c07cdbbff387668d12d977cf943a3/.moonwave/static/logo.png" alt="DropTable" width="400" />
+  <img src="https://raw.githubusercontent.com/nikokiv/DropTable/f50572ce69e1551effcb87372fdac07ca568e942/.moonwave/static/logo.png" alt="DropTable" width="400" />
 </p>
 
 DropTable is a Luau package for Roblox with weighted rewards, hard and soft pity, per-player stock, nested drop tables, and next-draw odds.
