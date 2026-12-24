@@ -1,7 +1,10 @@
 --!strict
 
 local Limits = require("./Limits")
+local Odds = require("./Odds")
 local Pity = require("./Pity")
+local Prng = require("./Prng")
+local State = require("./State")
 
 export type Quantity = { read min: number, read max: number? }
 export type PityConfig = Pity.PityConfig
@@ -17,6 +20,13 @@ export type RawEntry =
 	{ read kind: "item", read id: string, read weight: number, read options: EntryOptions? }
 	| { read kind: "table", read key: string, read tableId: string, read weight: number, read options: SubTableOptions? }
 	| { read kind: "nothing", read weight: number }
+
+export type DropTableState = State.DropTableState
+export type SerializedDropTableState = State.SerializedDropTableState
+export type Rng = Prng.Prng | (() -> number)
+export type RollOptions = { read state: DropTableState?, read rng: Rng? }
+export type BatchRollOptions = RollOptions & { read merge: boolean? }
+export type DropResult = { id: string, qty: number }
 
 local DropTable = {}
 DropTable.__index = DropTable
@@ -41,6 +51,8 @@ type Definition = {
 	read _entries: { read [number]: CompiledEntry },
 	read _policies: { read [string]: PityConfig },
 	read _stateful: boolean,
+	read _staticOdds: Odds.DrawOdds?,
+	read _depth: number,
 }
 export type DropTable = typeof(setmetatable({} :: Definition, DropTable))
 
@@ -74,6 +86,9 @@ local function compile(entries: { Entry }): DropTable
 	local policies: { [string]: PityConfig } = {}
 	local keys: { [string]: boolean } = {}
 	local stateful = false
+	local hasLocalState = false
+	local depth = 1
+	local weights: { number } = {}
 	local total = 0
 	for _, entry in entries do
 		local weight = entry.weight
@@ -82,6 +97,7 @@ local function compile(entries: { Entry }): DropTable
 			"DropTable weight must be finite and >= 0"
 		)
 		total += weight
+		table.insert(weights, weight)
 		local options = if entry.kind == "nothing" then nil else entry.options
 		assert(options == nil or type(options) == "table", "DropTable entry options must be a table")
 		local qty = if options then options.qty else nil
@@ -121,6 +137,7 @@ local function compile(entries: { Entry }): DropTable
 			assert(isKey(key), "DropTable subtable key must be a nonempty string")
 			assert(type(child) == "table" and compiled[child], "Expected a built DropTable as a subtable")
 			stateful = stateful or child._stateful
+			depth = math.max(depth, child._depth + 1)
 		end
 		if key ~= nil then
 			assert(not keys[key], "Duplicate DropTable entry key: " .. key)
@@ -140,7 +157,7 @@ local function compile(entries: { Entry }): DropTable
 			)
 			policies[groupKey] = previous or policy
 		end
-		stateful = stateful or tracksState
+		hasLocalState = hasLocalState or tracksState
 		local row: CompiledEntry = {
 			kind = entry.kind,
 			id = id,
@@ -161,10 +178,13 @@ local function compile(entries: { Entry }): DropTable
 	assert(total < math.huge, "Total DropTable weight must be finite")
 	-- A zero-weight row may still be reachable via hard pity.
 	assert(total > 0 or next(policies) ~= nil, "DropTable requires positive total weight or a pity config")
+	assert(depth <= Limits.maxDepth, "DropTable cannot exceed 64 nested levels")
 	local definition: Definition = {
 		_entries = table.freeze(rows),
 		_policies = table.freeze(policies),
-		_stateful = stateful,
+		_stateful = stateful or hasLocalState,
+		_staticOdds = if hasLocalState then nil else Odds.fromWeights(weights, {}),
+		_depth = depth,
 	}
 	local loot = table.freeze(setmetatable(definition, DropTable))
 	compiled[loot] = true
@@ -231,6 +251,205 @@ local function fromData(entries: { RawEntry }, registry: { [string]: DropTable }
 		end
 	end
 	return builder:build()
+end
+
+function DropTable.createState(self: DropTable): DropTableState
+	return State.new(self)
+end
+
+local function restoreProgress(self: DropTable, saved: unknown): DropTableState
+	local savedPity = State.read(saved, "pity")
+	local savedSpent = State.read(saved, "spent")
+	local savedNested = State.read(saved, "nested")
+	local pity: { [string]: number } = {}
+	local spent: { [string]: number } = {}
+	local nested: { [string]: DropTableState } = {}
+	for key in self._policies do
+		pity[key] = State.readCount(savedPity, key)
+	end
+	for _, entry in self._entries do
+		local key = entry.key
+		if key then
+			if entry.stock ~= nil then
+				spent[key] = State.readCount(savedSpent, key)
+			end
+			local child = entry.child
+			local savedChild = State.read(savedNested, key)
+			if child and child._stateful and type(savedChild) == "table" then
+				nested[key] = restoreProgress(child, savedChild)
+			end
+		end
+	end
+	return State.new(self, pity, spent, nested)
+end
+
+function DropTable.restoreState(self: DropTable, saved: unknown): DropTableState
+	local version = State.read(saved, "schemaVersion")
+	if version == nil then
+		return self:createState()
+	end
+	assert(version == State.schemaVersion, "Unsupported DropTable state schema version")
+	return restoreProgress(self, State.read(saved, "state"))
+end
+
+function DropTable.serializeState(self: DropTable, state: DropTableState): SerializedDropTableState
+	State.checkOwner(self, state)
+	return State.serialize(state)
+end
+
+function DropTable.resetState(self: DropTable, state: DropTableState): DropTableState
+	State.checkOwner(self, state)
+	return self:createState()
+end
+
+local function resolveOdds(self: DropTable, state: DropTableState): Odds.DrawOdds
+	return self._staticOdds or Odds.resolve(self._entries, self._policies, state.spent, state.pity)
+end
+
+local function nextFloat(rng: () -> number): number
+	local value = rng()
+	assert(
+		type(value) == "number" and value >= 0 and value < 1,
+		"DropTable RNG callback must return a number in [0, 1)"
+	)
+	return value
+end
+
+local function sample(odds: Odds.DrawOdds, rng: Rng): number?
+	local sampler = odds.sampler
+	if not sampler then
+		return odds.certain
+	end
+	if type(rng) ~= "function" then
+		return sampler:sampleIndex(rng)
+	end
+	local index = math.min(sampler.count, math.floor(nextFloat(rng) * sampler.count) + 1)
+	local threshold = sampler.prob[index]
+	if threshold == 1 or (threshold > 0 and nextFloat(rng) < threshold) then
+		return index
+	end
+	return sampler.alias[index]
+end
+
+local function quantity(entry: CompiledEntry, rng: Rng): number
+	if entry.min == entry.max then
+		return entry.min
+	elseif type(rng) == "function" then
+		local width = entry.max - entry.min + 1
+		return entry.min + math.min(width - 1, math.floor(nextFloat(rng) * width))
+	end
+	return rng:nextInt(entry.min, entry.max)
+end
+
+type RollContext = {
+	rng: Rng,
+	results: { DropResult },
+	remaining: number,
+}
+
+local function draw(self: DropTable, state: DropTableState, context: RollContext): DropTableState
+	assert(context.remaining > 0, "DropTable roll exceeds 100000 expanded draws")
+	context.remaining -= 1
+	local odds = resolveOdds(self, state)
+	local index = sample(odds, context.rng)
+	local entry = if index then self._entries[index] else nil
+	local spent: { [string]: number }? = nil
+	local pity: { [string]: number }? = nil
+	local nested: { [string]: DropTableState }? = nil
+
+	for key in odds.eligiblePity do
+		local previous = state.pity[key] or 0
+		local value = if entry and key == entry.pityKey then 0 else math.min(previous + 1, Limits.maxPulls)
+		if value ~= previous then
+			local updated = pity or (table.clone(state.pity) :: { [string]: number })
+			updated[key] = if value > 0 then value else nil
+			pity = updated
+		end
+	end
+
+	if entry then
+		if entry.stock ~= nil then
+			local key = assert(entry.key, "Stock entry is missing its key")
+			local updated = table.clone(state.spent) :: { [string]: number }
+			updated[key] = (state.spent[key] or 0) + 1
+			spent = updated
+		end
+		if entry.kind == "item" then
+			table.insert(context.results, {
+				id = assert(entry.id, "Item is missing its reward ID"),
+				qty = quantity(entry, context.rng),
+			})
+		elseif entry.kind == "table" then
+			local child = assert(entry.child, "Expected a built subtable")
+			local key = assert(entry.key, "Subtable is missing its key")
+			local initial = state.nested[key] or child:createState()
+			local progress = initial
+			for _ = 1, quantity(entry, context.rng) do
+				progress = draw(child, progress, context)
+			end
+			if progress ~= initial then
+				local updated = table.clone(state.nested) :: { [string]: DropTableState }
+				updated[key] = progress
+				nested = updated
+			end
+		end
+	end
+
+	if pity == nil and spent == nil and nested == nil then
+		return state
+	end
+	return State.new(self, pity or state.pity, spent or state.spent, nested or state.nested)
+end
+
+local function rollMany(self: DropTable, count: number, opts: RollOptions?): ({ DropResult }, DropTableState)
+	assert(opts == nil or type(opts) == "table", "DropTable roll options must be a table")
+	local supplied = if opts then opts.state else nil
+	if supplied ~= nil then
+		State.checkOwner(self, supplied)
+	else
+		assert(not self._stateful, "State is required when rolling a stateful DropTable")
+	end
+	local state = supplied or self:createState()
+	local rng = if opts then opts.rng else nil
+	assert(
+		rng == nil or type(rng) == "function" or (type(rng) == "table" and getmetatable(rng) == Prng),
+		"DropTable rng must be a Prng or a callback"
+	)
+	local context: RollContext = { rng = rng or Prng.new(), results = {}, remaining = Limits.maxExpandedDraws }
+	for _ = 1, count do
+		state = draw(self, state, context)
+	end
+	return context.results, state
+end
+
+function DropTable.roll(self: DropTable, opts: RollOptions?): ({ DropResult }, DropTableState)
+	return rollMany(self, 1, opts)
+end
+
+function DropTable.rollMany(self: DropTable, count: number, opts: BatchRollOptions?): ({ DropResult }, DropTableState)
+	assert(isInteger(count, 0, Limits.maxBatch), "DropTable batch count must be an integer from 0 to 10000")
+	assert(opts == nil or type(opts) == "table", "DropTable roll options must be a table")
+	assert(opts == nil or opts.merge == nil or type(opts.merge) == "boolean", "DropTable merge must be a boolean")
+	local results, state = rollMany(self, count, opts)
+	if not (opts and opts.merge) then
+		return results, state
+	end
+	local merged: { DropResult } = {}
+	local byId: { [string]: DropResult } = {}
+	for _, result in results do
+		local previous = byId[result.id]
+		if previous then
+			assert(
+				previous.qty <= Limits.maxPulls - result.qty,
+				"Merged DropTable quantity exceeds the safe integer limit"
+			)
+			previous.qty += result.qty
+		else
+			byId[result.id] = result
+			table.insert(merged, result)
+		end
+	end
+	return merged, state
 end
 
 table.freeze(DropTable)

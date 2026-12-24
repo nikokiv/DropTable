@@ -10,6 +10,12 @@ export type EntryOptions = Tables.EntryOptions
 export type SubTableOptions = Tables.SubTableOptions
 export type PityConfig = Tables.PityConfig
 export type Quantity = Tables.Quantity
+export type DropTableState = Tables.DropTableState
+export type SerializedDropTableState = Tables.SerializedDropTableState
+export type RollOptions = Tables.RollOptions
+export type BatchRollOptions = Tables.BatchRollOptions
+export type DropResult = Tables.DropResult
+export type Rng = Tables.Rng
 export type Prng = Prng.Prng
 
 return table.freeze({

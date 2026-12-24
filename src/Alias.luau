@@ -6,8 +6,8 @@ local Prng = require("./Prng")
 export type Prng = Prng.Prng
 
 export type AliasSampler = {
-	count: number,
-	totalWeight: number,
+	read count: number,
+	read totalWeight: number,
 	read prob: { read [number]: number },
 	read alias: { read [number]: number },
 	read chances: { read [number]: number },
@@ -131,4 +131,4 @@ function Alias.sampleIndex(self: AliasSampler, rng: Prng?): number
 	return self.alias[index]
 end
 
-return Alias
+return table.freeze(Alias)

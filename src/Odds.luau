@@ -30,15 +30,18 @@ local Odds = {}
 
 function Odds.fromWeights(weights: { number }, eligiblePity: { [string]: boolean }): DrawOdds
 	local first: number? = nil
+	local frozenPity = table.freeze(eligiblePity)
 	for index, weight in weights do
 		if weight > 0 then
 			if first then
-				return { sampler = Alias.new(weights), eligiblePity = eligiblePity }
+				local odds: DrawOdds = { sampler = table.freeze(Alias.new(weights)), eligiblePity = frozenPity }
+				return table.freeze(odds)
 			end
 			first = index
 		end
 	end
-	return { certain = first, eligiblePity = eligiblePity }
+	local odds: DrawOdds = { certain = first, eligiblePity = frozenPity }
+	return table.freeze(odds)
 end
 
 function Odds.resolve(
@@ -104,7 +107,8 @@ function Odds.resolve(
 	end
 	if forced then
 		if forced.weight == 0 then
-			return { certain = forced.first, eligiblePity = eligiblePity }
+			local odds: DrawOdds = { certain = forced.first, eligiblePity = table.freeze(eligiblePity) }
+			return table.freeze(odds)
 		end
 		for index, entry in entries do
 			if entry.pityKey ~= forced.key then
