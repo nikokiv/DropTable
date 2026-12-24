@@ -1,5 +1,8 @@
 --!strict
 
+local Limits = require("./Limits")
+local Pity = require("./Pity")
+
 export type Quantity = { read min: number, read max: number? }
 export type PityConfig = {
 	read hardAt: number,
@@ -28,16 +31,175 @@ type SubTable = { kind: "table", key: string, child: DropTable, weight: number, 
 type Nothing = { kind: "nothing", weight: number }
 type Entry = Item | SubTable | Nothing
 
-export type DropTable = typeof(setmetatable({} :: { read _entries: { Entry } }, DropTable))
+type Policy = Pity.HardPityPolicy | Pity.SoftPityPolicy
+type CompiledEntry = {
+	read kind: "item" | "table" | "nothing",
+	read id: string?,
+	read key: string?,
+	read child: DropTable?,
+	read weight: number,
+	read min: number,
+	read max: number,
+	read stock: number?,
+	read pityKey: string?,
+}
+type Definition = {
+	read _entries: { read [number]: CompiledEntry },
+	read _policies: { read [string]: Policy },
+	read _stateful: boolean,
+}
+export type DropTable = typeof(setmetatable({} :: Definition, DropTable))
 
 local DropTableBuilder = {}
 DropTableBuilder.__index = DropTableBuilder
 
 export type DropTableBuilder = typeof(setmetatable({} :: { _entries: { Entry } }, DropTableBuilder))
 
+-- Only previously compiled, immutable drop tables can be children, so a cycle cannot be constructed.
+local compiled: { [DropTable]: boolean } = setmetatable({}, { __mode = "k" })
+
+local function isKey(value: unknown): boolean
+	return type(value) == "string" and value ~= ""
+end
+
+local function isInteger(value: unknown, min: number, max: number): boolean
+	return type(value) == "number" and value >= min and value <= max and value % 1 == 0
+end
+
+local function compilePity(config: PityConfig): Policy
+	assert(type(config) == "table", "DropTable pity must be a table")
+	assert(isInteger(config.hardAt, 1, Limits.maxPulls), "DropTable hardAt must be a positive safe integer")
+	if config.softStart ~= nil then
+		return Pity.soft({
+			hardLimit = config.hardAt,
+			softStart = config.softStart,
+			softStep = config.softStep,
+			curve = config.curve,
+		})
+	end
+	assert(config.softStep == nil and config.curve == nil, "DropTable soft pity requires softStart")
+	return Pity.hard({ hardLimit = config.hardAt })
+end
+
+local function samePolicy(a: Policy, b: Policy): boolean
+	if a.kind == "Soft" and b.kind == "Soft" then
+		return a.hardLimit == b.hardLimit
+			and a.softStart == b.softStart
+			and a.softStep == b.softStep
+			and a.curve == b.curve
+	end
+	return a.kind == b.kind and a.hardLimit == b.hardLimit
+end
+
 local function compile(entries: { Entry }): DropTable
 	assert(#entries > 0, "DropTable entries cannot be empty")
-	return table.freeze(setmetatable({ _entries = table.freeze(table.clone(entries)) }, DropTable))
+	local counts: { [string]: number } = {}
+	for _, entry in entries do
+		if entry.kind == "item" then
+			assert(isKey(entry.id), "DropTable reward ID must be a nonempty string")
+			counts[entry.id] = (counts[entry.id] or 0) + 1
+		end
+	end
+
+	local rows: { CompiledEntry } = {}
+	local policies: { [string]: Policy } = {}
+	local keys: { [string]: boolean } = {}
+	local stateful = false
+	local total = 0
+	for _, entry in entries do
+		local weight = entry.weight
+		assert(
+			type(weight) == "number" and weight >= 0 and weight < math.huge,
+			"DropTable weight must be finite and >= 0"
+		)
+		total += weight
+		local options = if entry.kind == "nothing" then nil else entry.options
+		assert(options == nil or type(options) == "table", "DropTable entry options must be a table")
+		local qty = if options then options.qty else nil
+		assert(qty == nil or type(qty) == "table", "DropTable qty must be a table")
+		local min = if qty then qty.min else 1
+		local max = if qty and qty.max ~= nil then qty.max else min
+		local quantityLimit = if entry.kind == "table" then Limits.maxBatch else Limits.maxPulls
+		assert(
+			isInteger(min, 1, quantityLimit) and isInteger(max, min, quantityLimit) and max - min < 2 ^ 32,
+			"Invalid DropTable quantity range"
+		)
+
+		local stock = if options then options.stock else nil
+		assert(
+			stock == nil or isInteger(stock, 0, Limits.maxPulls),
+			"DropTable stock must be a nonnegative safe integer"
+		)
+		local config = if options then options.pity else nil
+		assert(config == nil or type(config) == "table", "DropTable pity must be a table")
+		local group = if options then options.pityGroup else nil
+		assert(group == nil or isKey(group), "DropTable pityGroup must be a nonempty string")
+		local tracksState = stock ~= nil or config ~= nil or group ~= nil
+		local id, key, child
+		if entry.kind == "item" then
+			id = entry.id
+			local explicitKey = if entry.options then entry.options.entryId else nil
+			assert(explicitKey == nil or isKey(explicitKey), "DropTable entryId must be a nonempty string")
+			if tracksState and explicitKey == nil then
+				assert(counts[id] == 1, "Duplicate stateful DropTable reward requires an entryId: " .. id)
+				key = id
+			else
+				key = explicitKey
+			end
+		elseif entry.kind == "table" then
+			key = entry.key
+			child = entry.child
+			assert(isKey(key), "DropTable subtable key must be a nonempty string")
+			assert(type(child) == "table" and compiled[child], "Expected a built DropTable as a subtable")
+			stateful = stateful or child._stateful
+		end
+		if key ~= nil then
+			assert(not keys[key], "Duplicate DropTable entry key: " .. key)
+			keys[key] = true
+		end
+
+		local pityKey = if type(group) == "string"
+			then "group:" .. group
+			else if config and type(key) == "string" then "entry:" .. key else nil
+		if config then
+			local policy = compilePity(config)
+			local groupKey = assert(pityKey)
+			local previous = policies[groupKey]
+			assert(
+				previous == nil or samePolicy(previous, policy),
+				"DropTable pity group has conflicting configs: " .. groupKey
+			)
+			policies[groupKey] = previous or policy
+		end
+		stateful = stateful or tracksState
+		local row: CompiledEntry = {
+			kind = entry.kind,
+			id = id,
+			key = key,
+			child = child,
+			weight = weight,
+			min = min,
+			max = max,
+			stock = stock,
+			pityKey = pityKey,
+		}
+		table.insert(rows, table.freeze(row))
+	end
+
+	for _, row in rows do
+		assert(row.pityKey == nil or policies[row.pityKey] ~= nil, "DropTable pity group must have a pity config")
+	end
+	assert(total < math.huge, "Total DropTable weight must be finite")
+	-- A zero-weight row may still be reachable via hard pity.
+	assert(total > 0 or next(policies) ~= nil, "DropTable requires positive total weight or a pity config")
+	local definition: Definition = {
+		_entries = table.freeze(rows),
+		_policies = table.freeze(policies),
+		_stateful = stateful,
+	}
+	local loot = table.freeze(setmetatable(definition, DropTable))
+	compiled[loot] = true
+	return loot
 end
 
 function DropTableBuilder.add(self: DropTableBuilder, id: string, weight: number, opts: EntryOptions?): DropTableBuilder
@@ -73,19 +235,36 @@ local function new(): DropTableBuilder
 end
 
 local function fromData(entries: { RawEntry }, registry: { [string]: DropTable }?): DropTable
+	assert(type(entries) == "table", "DropTable entries must be a dense array")
+	assert(registry == nil or type(registry) == "table", "DropTable registry must be a table")
+	local size = rawlen(entries)
+	local count = 0
+	for index in next, entries do
+		assert(isInteger(index, 1, size), "DropTable entries must be a dense array")
+		count += 1
+	end
+	assert(count == size, "DropTable entries must be a dense array")
+
 	local builder = new()
-	for _, entry in entries do
+	for index = 1, size do
+		local entry = entries[index]
+		assert(type(entry) == "table", "DropTable entry must be a table")
 		if entry.kind == "table" then
-			local child = if registry then registry[entry.tableId] else nil
+			assert(isKey(entry.tableId), "DropTable registry key must be a nonempty string")
+			local child = if registry then rawget(registry, entry.tableId) else nil
 			assert(child, "Unknown DropTable registry key: " .. entry.tableId)
 			builder:addTable(entry.key, child, entry.weight, entry.options)
 		elseif entry.kind == "nothing" then
 			builder:addNothing(entry.weight)
 		else
+			assert(entry.kind == "item", "Unknown DropTable entry kind")
 			builder:add(entry.id, entry.weight, entry.options)
 		end
 	end
 	return builder:build()
 end
+
+table.freeze(DropTable)
+table.freeze(DropTableBuilder)
 
 return { new = new, fromData = fromData }
