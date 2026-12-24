@@ -8,12 +8,29 @@ local State = require("./State")
 
 export type Quantity = { read min: number, read max: number? }
 export type PityConfig = Pity.PityConfig
+--[=[
+	@interface SubTableOptions
+	@within DropTable
+	.qty Quantity? -- Inclusive range for the number of child draws. Defaults to one.
+	.stock number? -- Selections allowed per player state.
+	.pity PityConfig? -- Pity settings for this entry or its group.
+	.pityGroup string? -- Name of a shared counter within this drop table.
+]=]
 export type SubTableOptions = {
 	read qty: Quantity?,
 	read stock: number?,
 	read pity: PityConfig?,
 	read pityGroup: string?,
 }
+--[=[
+	@interface EntryOptions
+	@within DropTable
+	.qty Quantity? -- Inclusive range for the quantity awarded. Defaults to one.
+	.stock number? -- Selections allowed per player state.
+	.pity PityConfig? -- Pity settings for this entry or its group.
+	.pityGroup string? -- Name of a shared counter within this drop table.
+	.entryId string? -- Stable row key. Required on duplicate rewards that use stock or pity.
+]=]
 export type EntryOptions = SubTableOptions & { read entryId: string? }
 
 export type RawEntry =
@@ -24,10 +41,34 @@ export type RawEntry =
 export type DropTableState = State.DropTableState
 export type SerializedDropTableState = State.SerializedDropTableState
 export type Rng = Prng.Prng | (() -> number)
+--[=[
+	@interface RollOptions
+	@within DropTable
+	.state DropTableState? -- Required if this drop table or any child uses pity or stock.
+	.rng Prng | (() -> number)? -- Optional seeded stream or a callback returning a number in the range [0, 1).
+]=]
 export type RollOptions = { read state: DropTableState?, read rng: Rng? }
+--[=[
+	@interface BatchRollOptions
+	@within DropTable
+	.state DropTableState? -- Required if this drop table or any child uses pity or stock.
+	.rng Prng | (() -> number)? -- Optional seeded stream or a callback returning a number in the range [0, 1).
+	.merge boolean? -- Combine quantities by reward ID in first-hit order.
+]=]
 export type BatchRollOptions = RollOptions & { read merge: boolean? }
+--[=[
+	@interface DropResult
+	@within DropTable
+	.id string -- The awarded reward ID.
+	.qty number -- The positive quantity awarded.
+]=]
 export type DropResult = { id: string, qty: number }
 
+--[=[
+	@interface PreviewOptions
+	@within DropTable
+	.state DropTableState? -- Player progress. Defaults to fresh-player odds.
+]=]
 export type PreviewOptions = { read state: DropTableState? }
 type PreviewQuantity = { min: number, max: number }
 export type PreviewEntry =
@@ -49,6 +90,10 @@ export type PreviewEntry =
 	}
 	| { kind: "nothing", chance: number }
 
+--[=[
+	@class DropTable
+	An immutable drop table with weighted rewards, pity, stock, and nested drop tables.
+]=]
 local DropTable = {}
 DropTable.__index = DropTable
 
@@ -77,6 +122,10 @@ type Definition = {
 }
 export type DropTable = typeof(setmetatable({} :: Definition, DropTable))
 
+--[=[
+	@class DropTableBuilder
+	Collects entries to build a [DropTable]. Each add method returns the builder for chaining.
+]=]
 local DropTableBuilder = {}
 DropTableBuilder.__index = DropTableBuilder
 
@@ -212,12 +261,29 @@ local function compile(entries: { Entry }): DropTable
 	return loot
 end
 
+--[=[
+	@method add
+	@within DropTableBuilder
+	@param id string -- Reward ID. Multiple rows can award the same ID.
+	@param weight number -- Finite, nonnegative relative weight.
+	@param opts EntryOptions? -- Quantity, stock and pity settings, and an optional stable row key.
+	@return DropTableBuilder -- The builder.
+]=]
 function DropTableBuilder.add(self: DropTableBuilder, id: string, weight: number, opts: EntryOptions?): DropTableBuilder
 	local entry: Item = { kind = "item", id = id, weight = weight, options = opts }
 	table.insert(self._entries, entry)
 	return self
 end
 
+--[=[
+	@method addTable
+	@within DropTableBuilder
+	@param key string -- Unique key for this entry and its nested state.
+	@param subTable DropTable -- A previously built drop table.
+	@param weight number -- Finite, nonnegative relative weight.
+	@param opts SubTableOptions? -- Child draw count, stock, and pity settings.
+	@return DropTableBuilder -- The builder.
+]=]
 function DropTableBuilder.addTable(
 	self: DropTableBuilder,
 	key: string,
@@ -230,20 +296,50 @@ function DropTableBuilder.addTable(
 	return self
 end
 
+--[=[
+	Adds an explicit miss that produces an empty reward list and can advance pity.
+
+	@method addNothing
+	@within DropTableBuilder
+	@param weight number -- Finite, nonnegative relative weight.
+	@return DropTableBuilder -- The builder.
+]=]
 function DropTableBuilder.addNothing(self: DropTableBuilder, weight: number): DropTableBuilder
 	local entry: Nothing = { kind = "nothing", weight = weight }
 	table.insert(self._entries, entry)
 	return self
 end
 
+--[=[
+	Validates entries and creates a reusable definition from the builder's current entries.
+
+	@method build
+	@within DropTableBuilder
+	@return DropTable -- The compiled drop table.
+]=]
 function DropTableBuilder.build(self: DropTableBuilder): DropTable
 	return compile(self._entries)
 end
 
+--[=[
+	@function new
+	@within DropTable
+	@return DropTableBuilder -- An empty builder.
+]=]
 local function new(): DropTableBuilder
 	return setmetatable({ _entries = {} }, DropTableBuilder)
 end
 
+--[=[
+	Builds a drop table from a dense array of item, table, or nothing records.
+	Item and table records can have an options field. Table records resolve tableId through the registry.
+
+	@function fromData
+	@within DropTable
+	@param entries {RawEntry} -- Records in declaration order.
+	@param registry {[string]: DropTable}? -- Built child drop tables by registry ID.
+	@return DropTable -- The compiled drop table.
+]=]
 local function fromData(entries: { RawEntry }, registry: { [string]: DropTable }?): DropTable
 	assert(type(entries) == "table", "DropTable entries must be a dense array")
 	assert(registry == nil or type(registry) == "table", "DropTable registry must be a table")
@@ -274,6 +370,11 @@ local function fromData(entries: { RawEntry }, registry: { [string]: DropTable }
 	return builder:build()
 end
 
+--[=[
+	@method createState
+	@within DropTable
+	@return DropTableState -- A fresh immutable state for this drop table.
+]=]
 function DropTable.createState(self: DropTable): DropTableState
 	return State.new(self)
 end
@@ -304,6 +405,15 @@ local function restoreProgress(self: DropTable, saved: unknown): DropTableState
 	return State.new(self, pity, spent, nested)
 end
 
+--[=[
+	Restores counters for matching keys. Missing or invalid counters start fresh.
+	Unsupported schema versions raise an error.
+
+	@method restoreState
+	@within DropTable
+	@param saved unknown -- A serialized state record or missing data.
+	@return DropTableState -- An immutable state owned by this drop table.
+]=]
 function DropTable.restoreState(self: DropTable, saved: unknown): DropTableState
 	local version = State.read(saved, "schemaVersion")
 	if version == nil then
@@ -313,11 +423,23 @@ function DropTable.restoreState(self: DropTable, saved: unknown): DropTableState
 	return restoreProgress(self, State.read(saved, "state"))
 end
 
+--[=[
+	@method serializeState
+	@within DropTable
+	@param state DropTableState -- Progress created or restored by this drop table.
+	@return SerializedDropTableState -- A standalone versioned record for persistence.
+]=]
 function DropTable.serializeState(self: DropTable, state: DropTableState): SerializedDropTableState
 	State.checkOwner(self, state)
 	return State.serialize(state)
 end
 
+--[=[
+	@method resetState
+	@within DropTable
+	@param state DropTableState -- The current state.
+	@return DropTableState -- Fresh progress. The input remains available for rollback.
+]=]
 function DropTable.resetState(self: DropTable, state: DropTableState): DropTableState
 	State.checkOwner(self, state)
 	return self:createState()
@@ -447,10 +569,29 @@ local function rollMany(self: DropTable, count: number, opts: RollOptions?): ({ 
 	return context.results, state
 end
 
+--[=[
+	Rolls once and flattens any child rewards. Commit the returned state after granting the rewards.
+
+	@method roll
+	@within DropTable
+	@param opts RollOptions? -- Player progress and optional random stream.
+	@return {DropResult} -- Rewards in draw order.
+	@return DropTableState -- Progress after the draw.
+]=]
 function DropTable.roll(self: DropTable, opts: RollOptions?): ({ DropResult }, DropTableState)
 	return rollMany(self, 1, opts)
 end
 
+--[=[
+	Rolls repeatedly, carrying pity, stock, and nested progress forward from each draw.
+
+	@method rollMany
+	@within DropTable
+	@param count number -- An integer from 0 to 10,000.
+	@param opts BatchRollOptions? -- Progress, random stream, and optional stack merging.
+	@return {DropResult} -- Rewards in draw order, or merged in first-hit order.
+	@return DropTableState -- Progress after the batch.
+]=]
 function DropTable.rollMany(self: DropTable, count: number, opts: BatchRollOptions?): ({ DropResult }, DropTableState)
 	assert(isInteger(count, 0, Limits.maxBatch), "DropTable batch count must be an integer from 0 to 10000")
 	assert(opts == nil or type(opts) == "table", "DropTable roll options must be a table")
@@ -522,6 +663,16 @@ local function preview(self: DropTable, state: DropTableState?, budget: { remain
 	return entries
 end
 
+--[=[
+	Reports next-draw branch probabilities in declaration order. Each row has a kind and its chance.
+	Item and table rows include quantity bounds and remaining stock when limited.
+	A table row's children show the next child draw conditional on selecting that branch.
+
+	@method getPreview
+	@within DropTable
+	@param opts PreviewOptions? -- Optional player progress.
+	@return {PreviewEntry} -- Item, table, and nothing rows.
+]=]
 function DropTable.getPreview(self: DropTable, opts: PreviewOptions?): { PreviewEntry }
 	assert(opts == nil or type(opts) == "table", "DropTable preview options must be a table")
 	local state = if opts then opts.state else nil

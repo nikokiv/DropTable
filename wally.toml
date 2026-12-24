@@ -1,7 +1,7 @@
 [package]
 name = "nikokiv/droptable"
-description = "A Luau loot table and RNG engine for Roblox that handles weighted drops, pity systems, batch rolls, and drop-rate calculations for your UI—all in one package."
-version = "0.1.0"
+description = "Weighted Roblox drop tables with nested rewards, hard and soft pity, per-player stock, and next-draw odds."
+version = "1.0.0"
 license = "MIT"
 authors = ["nikokiv"]
 registry = "https://github.com/UpliftGames/wally-index"

@@ -1,6 +1,10 @@
 --!strict
 --!native
 
+--[=[
+	@class Prng
+	A seedable xoshiro128** random stream. Access the constructor through DropTable.Prng.
+]=]
 local Prng = {}
 Prng.__index = Prng
 
@@ -15,6 +19,7 @@ export type Prng = {
 	_s3: number,
 	nextUint32: (self: Prng) -> number,
 	read nextFloat: (self: Prng) -> number,
+	read testChance: (self: Prng, chance: number) -> boolean,
 	read nextInt: (self: Prng, min: number, max: number) -> number,
 	getState: (self: Prng) -> { number },
 	setState: (self: Prng, state: { number }) -> (),
@@ -53,6 +58,12 @@ local function defaultSeed(): number
 	return math.random(0, 0xFFFF) * 0x10000 + math.random(0, 0xFFFF)
 end
 
+--[=[
+	@function new
+	@within Prng
+	@param seed number? -- A finite number, floored and wrapped to 32 bits. Omit for automatic seeding.
+	@return Prng -- An independent random stream.
+]=]
 function Prng.new(seed: number?): Prng
 	assert(seed == nil or (type(seed) == "number" and math.abs(seed) < math.huge), "seed must be a finite number")
 	local s = if seed == nil then defaultSeed() else math.floor(seed) % UINT32_SIZE
@@ -75,6 +86,11 @@ function Prng.new(seed: number?): Prng
 	}, Prng) :: unknown) :: Prng
 end
 
+--[=[
+	@method nextUint32
+	@within Prng
+	@return number -- An unsigned 32-bit random integer.
+]=]
 function Prng.nextUint32(self: Prng): number
 	local s1 = self._s1
 	-- Safe native float multiplication: max value is (2^32 - 1) * 9 < 2^36 << 2^53
@@ -95,12 +111,23 @@ function Prng.nextUint32(self: Prng): number
 end
 
 -- Fast uniform float in [0, 1) using a single 32-bit draw (2^-32 resolution)
+--[=[
+	@method nextFloat
+	@within Prng
+	@return number -- A random number in the range [0, 1).
+]=]
 function Prng.nextFloat(self: Prng): number
 	return self:nextUint32() / UINT32_SIZE
 end
 
 -- Compare against the binary digits of the chance, drawing another word only
 -- when the current word lands in the bucket containing the threshold.
+--[=[
+	@method testChance
+	@within Prng
+	@param chance number -- A probability from 0 to 1.
+	@return boolean -- Whether the random draw hit.
+]=]
 function Prng.testChance(self: Prng, chance: number): boolean
 	while chance > 0 and chance < 1 do
 		local scaled = chance * UINT32_SIZE
@@ -120,6 +147,13 @@ end
 
 -- Unbiased integer in [min, max] using bitmask rejection sampling.
 -- Bounds must be safe integers and the inclusive range can contain up to 2^32 values.
+--[=[
+	@method nextInt
+	@within Prng
+	@param min number -- Inclusive minimum safe integer.
+	@param max number -- Inclusive maximum safe integer. The range can contain up to 2^32 values.
+	@return number -- An unbiased integer in the range.
+]=]
 function Prng.nextInt(self: Prng, min: number, max: number): number
 	assert(isSafeInteger(min) and isSafeInteger(max), "min and max must be safe integers")
 	assert(min <= max, "min must be <= max")
@@ -141,11 +175,21 @@ function Prng.nextInt(self: Prng, min: number, max: number): number
 end
 
 -- Returns the 4 internal 32-bit state integers for DataStore persistence
+--[=[
+	@method getState
+	@within Prng
+	@return {number} -- A copy of the four unsigned state words.
+]=]
 function Prng.getState(self: Prng): { number }
 	return { self._s0, self._s1, self._s2, self._s3 }
 end
 
 -- Restores internal state from a saved state array
+--[=[
+	@method setState
+	@within Prng
+	@param state {number} -- A state array from Prng:getState().
+]=]
 function Prng.setState(self: Prng, state: { number })
 	assert(type(state) == "table" and rawlen(state) == 4, "Invalid PRNG state length")
 	for index, word in next, state do
@@ -164,4 +208,4 @@ function Prng.setState(self: Prng, state: { number })
 	self._s3 = s3
 end
 
-return Prng
+return table.freeze(Prng)

@@ -20,6 +20,11 @@ export type PreviewEntry = Tables.PreviewEntry
 export type Rng = Tables.Rng
 export type Prng = Prng.Prng
 
+--[=[
+	@prop Prng Prng
+	@within DropTable
+	Creates random streams through [Prng.new].
+]=]
 return table.freeze({
 	new = Tables.new,
 	fromData = Tables.fromData,

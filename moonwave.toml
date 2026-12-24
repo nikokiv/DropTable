@@ -2,11 +2,11 @@ title = "DropTable"
 gitRepoUrl = "https://github.com/nikokiv/DropTable"
 gitSourceBranch = "main"
 changelog = true
-classOrder = ["DropTable", "Pity"]
+classOrder = ["DropTable", "DropTableBuilder", "Prng"]
 
 [docusaurus]
 title = "DropTable"
-tagline = "A Luau loot table and RNG engine for Roblox that handles weighted drops, pity systems, batch rolls, and drop-rate calculations for your UI—all in one package."
+tagline = "Weighted Roblox drop tables with nested rewards, hard and soft pity, per-player stock, and next-draw odds."
 url = "https://nikokiv.github.io"
 baseUrl = "/DropTable/"
 organizationName = "nikokiv"

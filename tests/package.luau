@@ -28,6 +28,19 @@ local ok, failure = pcall(function()
 	end
 
 	run("unzip", { "-q", archive, "-d", extracted })
+	local smokeScript = directory .. "/smoke.luau"
+	fs.writeFile(
+		smokeScript,
+		[=[
+local DropTable = require("./package/src")
+local loot = DropTable.new():add("Gold", 1, { stock = 1 }):build()
+local results, state = loot:roll({ state = loot:createState(), rng = DropTable.Prng.new(42) })
+assert(results[1].id == "Gold" and results[1].qty == 1, "Expected a Gold reward")
+assert(loot:getPreview({ state = loot:restoreState(loot:serializeState(state)) })[1].chance == 0, "Expected depleted Gold")
+]=]
+	)
+	run("lune", { "run", smokeScript })
+
 	local consumer = directory .. "/default.project.json"
 	fs.writeFile(
 		consumer,
@@ -51,4 +64,4 @@ fs.removeDir(directory)
 if not ok then
 	error(tostring(failure), 0)
 end
-print("PASS Wally package exposes a root ModuleScript and only includes package files")
+print("PASS Wally package exposes a working DropTable root ModuleScript and only includes package files")

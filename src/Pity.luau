@@ -2,6 +2,14 @@
 
 local Limits = require("./Limits")
 
+--[=[
+	@interface PityConfig
+	@within DropTable
+	.hardAt number -- The pull that guarantees the entry or group.
+	.softStart number? -- First boosted pull, before hardAt.
+	.softStep number? -- Chance added per soft pull, as a fraction.
+	.curve ((pull: number, baseChance: number) -> number)? -- Custom chance for each soft pull.
+]=]
 export type PityConfig = {
 	read hardAt: number,
 	read softStart: number?,

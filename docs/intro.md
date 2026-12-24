@@ -1,88 +1,103 @@
 # Using DropTable
 
-Build each loot table once and share it across players. Keep player progress and any seeded random stream separate for each player and loot table.
+Build each drop table once and share it across players. Keep one state per player and drop table when you use pity or stock.
 
-## Weighted rolls
+## Weighted rewards and duplicate IDs
 
 ```luau
 local DropTable = require(path.To.Packages.DropTable)
-local rng = DropTable.newRandom(42)
 
-local chest = DropTable.new({
-    { id = "Gold", weight = 95, value = 100 },
-    { id = "Gem", weight = 5, value = 1 },
-})
+local chest = DropTable.new()
+    :add("Gold", 70, { qty = { min = 1000, max = 2000 } })
+    :add("Gold", 20, { qty = { min = 5000, max = 10000 } })
+    :add("Gem", 5)
+    :addNothing(5)
+    :build()
 
-local reward = chest:roll(rng)
-local batch = chest:rollBatch(10, rng)
+local rewards = chest:roll()
+local merged = chest:rollMany(10, { merge = true })
 ```
 
-Weights are relative. In this table, a roll has a 5% chance of giving a Gem. A weight of zero disables that reward. Omit the RNG for an automatically seeded roll, or reuse a seeded stream across rolls for replay.
+Weights are relative. This chest has a 70% chance of selecting the small Gold drop and a 20% chance of selecting the large Gold drop. The 5% miss yields an empty array. Each reward has an `id` and a `qty`. Quantities are sampled uniformly from the inclusive bounds. Omit `max` for a fixed quantity or omit `qty` for one unit.
 
-## Hard and soft pity
+Each row with the same reward ID is rolled independently. `merge = true` combines rewards with the same ID in first-hit order. If a duplicated reward has any rows with pity or stock, give each of those rows a unique `entryId` so its progress can be restored after reordering.
+
+## Build from data and nest drop tables
 
 ```luau
-local eggs = DropTable.new({
-    { id = "Cat", weight = 90 },
-    { id = "Dragon", weight = 10, pityEligible = true },
-}, {
-    id = "dragon-eggs",
-    pity = DropTable.Pity.soft({ softStart = 3, hardLimit = 5 }),
-})
+local gemPool = DropTable.new():add("Ruby", 1):add("Sapphire", 2):build()
 
-local state = eggs:createState()
-local preview = eggs:preview(state)
-local reward = eggs:roll(state)
-print(reward.pity.hit, reward.pity.wasHardPity)
+local chest = DropTable.fromData({
+    { kind = "item", id = "Gold", weight = 70, options = { qty = { min = 1000 } } },
+    {
+        kind = "table",
+        key = "bonus-gems",
+        tableId = "gems",
+        weight = 25,
+        options = { qty = { min = 2, max = 3 } },
+    },
+    { kind = "nothing", weight = 5 },
+}, { gems = gemPool })
 ```
 
-After consecutive misses, the next-pull chances for this table are **10%, 10%, 40%, 70%, 100%**. The first boost applies on pull 3. Pull 5 is the hard guarantee. If several rewards are marked eligible, their relative weights decide which eligible reward is awarded.
+For `kind = "table"`, `tableId` looks up a built drop table in the registry. `key` identifies the entry and any saved child progress within this parent. In the builder, the same row is `builder:addTable("bonus-gems", gemPool, 25, { qty = { min = 2, max = 3 } })`.
 
-Use `Pity.hard({ hardLimit = 5 })` for a flat chance before the guarantee. Set `baseChance = 0` on a hard policy when eligible rewards should only appear at the guarantee. The default resets progress on any eligible hit. Use `resetOnGuarantee = true` to keep progress after early hits, or `resetOnHit = false` to leave the guarantee active until you call `table:resetState(state)`.
+When the bonus is selected, the parent rolls the child two or three times and returns the child rewards in draw order. Each call sees the progress from the previous child draw. Two parent entries can use the same child definition with independent progress under their respective keys.
 
-A soft policy accepts a fixed `softStep` or a custom `curve(pull, baseChance)`. A step of `0.05` adds five percentage points per soft pull. A curve takes precedence over a step and may raise or lower the chance. Keep curves synchronous and free of side effects. Rolls, previews, and odds calculations can all evaluate them.
-
-## Knockout
+## Pity and stock
 
 ```luau
-local bag = DropTable.new({
-    { id = "Gold", tickets = 4 },
-    { id = "Gem", tickets = 1 },
-}, {
-    id = "daily-bag",
-    pity = DropTable.Pity.knockout({ pool = "Entries", autoRefill = false }),
-})
+local eggs = DropTable.new()
+    :add("Cat", 90)
+    :add("Dragon", 7, {
+        pityGroup = "rare",
+        pity = { softStart = 3, softStep = 0.15, hardAt = 5 },
+    })
+    :add("Phoenix", 3, { pityGroup = "rare", stock = 2 })
+    :build()
+```
 
-local state = bag:createState()
-local rewards, failure = bag:rollBatch(5, state)
-if failure then
-    print("Tickets available", failure.available)
+The rare group starts at 10% while both members are available. The first soft boost is on pull 3. A step of `0.15` adds 15 percentage points per soft pull. With `softStart` and no `softStep`, the chance ramps in equal steps toward `hardAt`. For hard pity alone, supply just `hardAt`. A custom `curve(pull, baseChance)` takes precedence over the step and its result is clamped to the range 0 through 1. Use a synchronous, side-effect-free curve so previews and rolls agree.
+
+A group has one counter and one config. Supply the config on any member, or repeat the same config on its members. A hit on any member resets the shared counter. Without a group, pity belongs to one row. When a group hits, its eligible members are weighted relative to each other. Ordinary rows share the probability left over after soft pity targets. If several targets exceed the available probability, the targets are normalized together.
+
+On the hard pull, the package chooses the due entry or group with the lowest available base entry weight. Ties follow declaration order. A guarantee waiting from a previous pull takes priority over one that just became due. A depleted row is ineligible even on a hard pull. An available zero-weight pity row can still be selected through pity. If there is no weighted outcome and pity is still eligible, the empty roll counts as a miss for those counters.
+
+Stock is per player state. Selecting a row consumes one unit of stock, regardless of the reward quantity or number of child draws. When all rows are exhausted, the roll returns no rewards and the same state.
+
+## Commit and save player progress
+
+Store the serialized record for the matching player and drop table in your game's persistence layer.
+
+```luau
+local function openEggs(player, savedProgress, grantRewards)
+    local state = eggs:restoreState(savedProgress)
+    local rewards, nextState = eggs:roll({ state = state })
+
+    if #rewards == 0 or grantRewards(player, rewards) then
+        return eggs:serializeState(nextState)
+    end
+
+    -- Keep the previous progress if the grant fails.
+    return savedProgress
 end
 ```
 
-Each draw removes one ticket. With `pool = "Entries"`, a reward without a `tickets` field gets one ticket. You can also pass an ordered array of IDs as `pool` and repeat an ID for multiple tickets. By default, the next draw from an empty pool refills it. With refill disabled, an oversized batch fails before removing any tickets. `preview(state)` reports current tickets, refill behavior, and whether a draw is available.
+Call `createState()` if you want to start fresh. A roll or batch requires state if any entry or nested entry uses stock or pity. Keep the returned state when the roll succeeds, including an ordinary miss that advances pity. Use `resetState(state)` to get a fresh state for the same drop table.
 
-## Odds for a UI
+The save has a schema version. Restore keeps counters for matching entry, pity group, and subtable keys. It drops progress for removed keys and starts new keys fresh. The reward ID is the default key for a stateful item. If you change an ID with an explicit `entryId`, that entry keeps its progress. Missing data and invalid counter values start fresh. An unsupported schema version raises an error.
 
-- `getRates(state?)` returns the chance of each reward on the next pull. A chance of `0.05` means 5%.
-- `getBatchRates(count, state?)` returns the chance that each reward appears at least once in the batch. These events can overlap, so the rows can sum to more than 100%.
-- `preview(state?)` reports pity progress or knockout availability. Omit state from any of these calls for a fresh-player view.
-
-Roll batches accept up to 10,000 draws. Pity batch odds accept up to 256 draws. A finite knockout batch that cannot proceed returns the available ticket count for both rolls and batch odds.
-
-## Save progress and replay
-
-Give the table a stable `id` in its options. Save a snapshot through your game's persistence layer, and keep each player's state on the server.
+## Random streams and previews
 
 ```luau
-local rng = DropTable.newRandom(42)
-local playerState = eggs:restoreState(savedSnapshot, rng)
-local reward = eggs:roll(playerState, rng)
-local nextSnapshot = eggs:snapshotState(playerState, rng)
+local rng = DropTable.Prng.new(42)
+local state = eggs:createState()
+local rows = eggs:getPreview({ state = state })
+local rewards, nextState = eggs:roll({ state = state, rng = rng })
 ```
 
-Passing the RNG saves or restores the stream along with progress. The snapshot includes a schema version and table ID. Use the configured table to restore it before rolling. You can still import a legacy record containing `pulls` and optionally `remainingPool`; save a new snapshot after importing it. A live state created by another table instance must be transferred through a compatible snapshot.
+Omit `rng` to use an automatically seeded stream. You can also pass a callback returning a number in `[0, 1)`, such as `function() return random:NextNumber() end` with a Roblox `Random` instance. Discarding the returned drop table state leaves the supplied random stream advanced. Use `Prng:getState()` and `Prng:setState()` separately when replaying a seeded stream.
 
-When you change a knockout pool, restore keeps the order of surviving tickets, removes excess or deleted tickets, and appends new tickets. Consumed copies of an existing reward remain consumed for the current cycle. Use a new table ID for incompatible changes, such as replacing the pity mode, and migrate those saves in your application.
+Preview rows appear in declaration order and `chance` is a fraction from 0 to 1. Omit state for fresh-player odds. A subtable's `chance` describes selecting that branch. Its `children` describe the next child draw conditional on entering the branch. For example, a 25% branch with a 40% child gives that child a 10% chance on the branch's first draw. Repeated child draws can change the odds as progress advances. An exhausted drop table reports zero chance on every row.
 
-To replay a sequence, keep the same table configuration, entry and ticket order, RNG state, and package version. Configuration and sampler changes can change future seeded outcomes.
+A batch accepts 0 through 10,000 root draws. One call can expand to at most 100,000 draws with subtables. A definition can be at most 64 levels deep and a preview can contain at most 100,000 rows.
