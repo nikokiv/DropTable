@@ -28,6 +28,27 @@ export type RollOptions = { read state: DropTableState?, read rng: Rng? }
 export type BatchRollOptions = RollOptions & { read merge: boolean? }
 export type DropResult = { id: string, qty: number }
 
+export type PreviewOptions = { read state: DropTableState? }
+type PreviewQuantity = { min: number, max: number }
+export type PreviewEntry =
+	{
+		kind: "item",
+		id: string,
+		entryId: string?,
+		chance: number,
+		qty: PreviewQuantity,
+		remainingStock: number?,
+	}
+	| {
+		kind: "table",
+		key: string,
+		chance: number,
+		qty: PreviewQuantity,
+		remainingStock: number?,
+		children: { PreviewEntry },
+	}
+	| { kind: "nothing", chance: number }
+
 local DropTable = {}
 DropTable.__index = DropTable
 
@@ -302,8 +323,12 @@ function DropTable.resetState(self: DropTable, state: DropTableState): DropTable
 	return self:createState()
 end
 
-local function resolveOdds(self: DropTable, state: DropTableState): Odds.DrawOdds
-	return self._staticOdds or Odds.resolve(self._entries, self._policies, state.spent, state.pity)
+local emptyCounts = table.freeze({}) :: { read [string]: number }
+
+local function resolveOdds(self: DropTable, state: DropTableState?): Odds.DrawOdds
+	local spent = if state then state.spent else emptyCounts
+	local pity = if state then state.pity else emptyCounts
+	return self._staticOdds or Odds.resolve(self._entries, self._policies, spent, pity)
 end
 
 local function nextFloat(rng: () -> number): number
@@ -450,6 +475,60 @@ function DropTable.rollMany(self: DropTable, count: number, opts: BatchRollOptio
 		end
 	end
 	return merged, state
+end
+
+local function preview(self: DropTable, state: DropTableState?, budget: { remaining: number }): { PreviewEntry }
+	assert(budget.remaining >= #self._entries, "DropTable preview exceeds 100000 entries")
+	budget.remaining -= #self._entries
+
+	local odds = resolveOdds(self, state)
+	local chances = if odds.sampler then odds.sampler.chances else nil
+	local entries: { PreviewEntry } = {}
+	for index, entry in self._entries do
+		local chance = if chances then chances[index] else if odds.certain == index then 1 else 0
+		local row: PreviewEntry
+		if entry.kind == "nothing" then
+			row = { kind = "nothing", chance = chance }
+		else
+			local key = entry.key
+			local spent = if state and key then state.spent[key] or 0 else 0
+			local remaining = if entry.stock ~= nil then math.max(0, entry.stock - spent) else nil
+			local qty = { min = entry.min, max = entry.max }
+			if entry.kind == "item" then
+				row = {
+					kind = "item",
+					id = assert(entry.id, "Item is missing its reward ID"),
+					entryId = key,
+					chance = chance,
+					qty = qty,
+					remainingStock = remaining,
+				}
+			else
+				local child = assert(entry.child, "Expected a built subtable")
+				local childKey = assert(key, "Subtable is missing its key")
+				local progress = if state then state.nested[childKey] else nil
+				row = {
+					kind = "table",
+					key = childKey,
+					chance = chance,
+					qty = qty,
+					remainingStock = remaining,
+					children = preview(child, progress, budget),
+				}
+			end
+		end
+		table.insert(entries, row)
+	end
+	return entries
+end
+
+function DropTable.getPreview(self: DropTable, opts: PreviewOptions?): { PreviewEntry }
+	assert(opts == nil or type(opts) == "table", "DropTable preview options must be a table")
+	local state = if opts then opts.state else nil
+	if state ~= nil then
+		State.checkOwner(self, state)
+	end
+	return preview(self, state, { remaining = Limits.maxPreviewEntries })
 end
 
 table.freeze(DropTable)

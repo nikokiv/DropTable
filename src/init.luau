@@ -15,6 +15,8 @@ export type SerializedDropTableState = Tables.SerializedDropTableState
 export type RollOptions = Tables.RollOptions
 export type BatchRollOptions = Tables.BatchRollOptions
 export type DropResult = Tables.DropResult
+export type PreviewOptions = Tables.PreviewOptions
+export type PreviewEntry = Tables.PreviewEntry
 export type Rng = Tables.Rng
 export type Prng = Prng.Prng
 
