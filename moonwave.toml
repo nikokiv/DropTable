@@ -12,6 +12,7 @@ baseUrl = "/DropTable/"
 organizationName = "nikokiv"
 projectName = "DropTable"
 onBrokenLinks = "throw"
+themes = ["./docs/_moonwave-toc/index.cjs"]
 
 [footer]
 style = "dark"
