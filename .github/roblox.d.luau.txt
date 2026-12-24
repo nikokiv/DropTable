@@ -1,4 +1,5 @@
 -- The standard analyzer needs the single Roblox global used by the portable RNG.
+-- The .txt suffix keeps editors from parsing declarations as executable Luau.
 declare Random: {
 	new: () -> { NextInteger: (self: any, min: number, max: number) -> number },
 }

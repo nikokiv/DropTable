@@ -45,7 +45,7 @@ jobs:
       - name: Check strict Luau types
         run: |
           lune setup
-          luau-lsp analyze --platform=standard --definitions=@roblox=.github/roblox.d.luau src tests
+          luau-lsp analyze --platform=standard --definitions=@roblox=.github/roblox.d.luau.txt src tests
 
       - name: Smoke-test the Wally package (Lune)
         run: lune run tests/package.luau
