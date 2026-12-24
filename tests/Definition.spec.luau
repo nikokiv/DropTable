@@ -25,7 +25,7 @@ return function(test: Test.Case)
 		builder:addNothing(2)
 		Test.equal(#loot._entries, 1)
 		Test.equal(loot._entries[1].min, 2)
-		Test.equal(loot._policies["entry:Gold"].hardLimit, 4)
+		Test.equal(loot._policies["entry:Gold"].hardAt, 4)
 	end)
 
 	test("both construction paths reject invalid weights and quantities", function()

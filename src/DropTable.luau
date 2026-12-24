@@ -4,12 +4,7 @@ local Limits = require("./Limits")
 local Pity = require("./Pity")
 
 export type Quantity = { read min: number, read max: number? }
-export type PityConfig = {
-	read hardAt: number,
-	read softStart: number?,
-	read softStep: number?,
-	read curve: ((pull: number, baseChance: number) -> number)?,
-}
+export type PityConfig = Pity.PityConfig
 export type SubTableOptions = {
 	read qty: Quantity?,
 	read stock: number?,
@@ -31,7 +26,6 @@ type SubTable = { kind: "table", key: string, child: DropTable, weight: number, 
 type Nothing = { kind: "nothing", weight: number }
 type Entry = Item | SubTable | Nothing
 
-type Policy = Pity.HardPityPolicy | Pity.SoftPityPolicy
 type CompiledEntry = {
 	read kind: "item" | "table" | "nothing",
 	read id: string?,
@@ -45,7 +39,7 @@ type CompiledEntry = {
 }
 type Definition = {
 	read _entries: { read [number]: CompiledEntry },
-	read _policies: { read [string]: Policy },
+	read _policies: { read [string]: PityConfig },
 	read _stateful: boolean,
 }
 export type DropTable = typeof(setmetatable({} :: Definition, DropTable))
@@ -66,31 +60,6 @@ local function isInteger(value: unknown, min: number, max: number): boolean
 	return type(value) == "number" and value >= min and value <= max and value % 1 == 0
 end
 
-local function compilePity(config: PityConfig): Policy
-	assert(type(config) == "table", "DropTable pity must be a table")
-	assert(isInteger(config.hardAt, 1, Limits.maxPulls), "DropTable hardAt must be a positive safe integer")
-	if config.softStart ~= nil then
-		return Pity.soft({
-			hardLimit = config.hardAt,
-			softStart = config.softStart,
-			softStep = config.softStep,
-			curve = config.curve,
-		})
-	end
-	assert(config.softStep == nil and config.curve == nil, "DropTable soft pity requires softStart")
-	return Pity.hard({ hardLimit = config.hardAt })
-end
-
-local function samePolicy(a: Policy, b: Policy): boolean
-	if a.kind == "Soft" and b.kind == "Soft" then
-		return a.hardLimit == b.hardLimit
-			and a.softStart == b.softStart
-			and a.softStep == b.softStep
-			and a.curve == b.curve
-	end
-	return a.kind == b.kind and a.hardLimit == b.hardLimit
-end
-
 local function compile(entries: { Entry }): DropTable
 	assert(#entries > 0, "DropTable entries cannot be empty")
 	local counts: { [string]: number } = {}
@@ -102,7 +71,7 @@ local function compile(entries: { Entry }): DropTable
 	end
 
 	local rows: { CompiledEntry } = {}
-	local policies: { [string]: Policy } = {}
+	local policies: { [string]: PityConfig } = {}
 	local keys: { [string]: boolean } = {}
 	local stateful = false
 	local total = 0
@@ -162,11 +131,11 @@ local function compile(entries: { Entry }): DropTable
 			then "group:" .. group
 			else if config and type(key) == "string" then "entry:" .. key else nil
 		if config then
-			local policy = compilePity(config)
-			local groupKey = assert(pityKey)
+			local policy = Pity.compile(config)
+			local groupKey = assert(pityKey, "Pity entry is missing its key")
 			local previous = policies[groupKey]
 			assert(
-				previous == nil or samePolicy(previous, policy),
+				previous == nil or Pity.sameConfig(previous, policy),
 				"DropTable pity group has conflicting configs: " .. groupKey
 			)
 			policies[groupKey] = previous or policy
