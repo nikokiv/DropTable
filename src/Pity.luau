@@ -3,6 +3,13 @@
 local Limits = require("./Limits")
 
 --[=[
+	A custom curve overrides softStep. Return a chance from 0 to 1 and keep the function free of side effects.
+	If combined soft pity targets exceed 100%, DropTable scales them proportionally.
+
+	When several hard guarantees are due, the guarantee that has been waiting longest goes first.
+	For guarantees due for the same number of rolls, the lowest available base entry weight wins,
+	with ties resolved in declaration order. Entries with no stock left are ineligible.
+
 	@interface PityConfig
 	@within DropTable
 	.hardAt number -- The pull that guarantees the entry or group.

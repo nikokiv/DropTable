@@ -1,6 +1,5 @@
 [package]
-name = "nikokiv/droptable"
-description = "Weighted Roblox drop tables with nested rewards, hard and soft pity, per-player stock, and next-draw odds."
+description = "Stop rewriting loot logic. DropTable handles weights, pity, stock and odds for your Roblox game."
 version = "1.0.0"
 license = "MIT"
 authors = ["nikokiv"]
@@ -10,3 +9,4 @@ homepage = "https://nikokiv.github.io/DropTable/"
 
 exclude = ["**"]
 include = ["default.project.json", "LICENSE", "wally.toml", "src", "src/**"]
+name = "nikokiv/droptable"

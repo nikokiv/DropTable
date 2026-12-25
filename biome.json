@@ -14,5 +14,10 @@
       "allowComments": true,
       "allowTrailingCommas": true
     }
+  },
+  "markdown": {
+    "parser": {
+      "frontmatter": true
+    }
   }
 }

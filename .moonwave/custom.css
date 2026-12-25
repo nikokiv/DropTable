@@ -1,0 +1,16 @@
+.menu__list-item-collapsible:has(> .menu__link:not([href])):hover {
+  background: transparent;
+}
+
+.theme-doc-sidebar-item-category.menu__list-item:not(:first-child) {
+  margin-top: 1rem;
+}
+
+.menu__list-item-collapsible > .menu__link:not([href]) {
+  color: var(--ifm-color-emphasis-400);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}

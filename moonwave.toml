@@ -4,32 +4,17 @@ gitSourceBranch = "main"
 changelog = true
 classOrder = ["DropTable", "DropTableBuilder", "Prng"]
 
-[home]
-enabled = false
-
-[[home.features]]
-title = "Accurate Next-Draw Odds"
-description = "getPreview() uses the same calculation as roll()—accounting for soft pity, hard pity, and knockout stock so you can show players true odds before every pull."
-
-[[home.features]]
-title = "Reuse Reward Pools"
-description = "Nest shared drop tables inside multiple enemies, eggs, or chests while keeping each source's everyday loot and rules separate."
-
-[[home.features]]
-title = "Isolated & Seeded State"
-description = "Track per-player pity and stock immutably across sessions, and pass a seeded RNG stream to replay any roll sequence when debugging."
-
 [docusaurus]
 title = "DropTable"
-tagline = "Weighted Roblox drop tables with nested rewards, hard and soft pity, per-plaryer stock, and next-draw odds."
-url = "https://nikokiv.github.io"
+tagline = "Stop rewriting loot logic. DropTable handles weights, pity, stock and odds for your Roblox game."
 favicon = "favicon.ico"
+url = "https://nikokiv.github.io"
 baseUrl = "/DropTable/"
-organizationName = "nikokiv"
 projectName = "DropTable"
+organizationName = "nikokiv"
 onBrokenLinks = "throw"
 themes = ["./docs/_moonwave-toc/index.cjs"]
 
 [footer]
 style = "dark"
-copyright = "Copyright © 2026 nikokiv. Built with Moonwave and Docusaurus."
+copyright = "Copyright © 2026 nikokiv."

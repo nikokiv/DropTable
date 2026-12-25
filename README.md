@@ -2,22 +2,29 @@
   <img src="https://raw.githubusercontent.com/nikokiv/DropTable/f50572ce69e1551effcb87372fdac07ca568e942/.moonwave/static/logo.png" alt="DropTable" width="400" />
 </p>
 
-DropTable is a Luau package for Roblox with weighted rewards, hard and soft pity, per-player stock, nested drop tables, and next-draw odds.
+DropTable is a Luau library for building loot crates, enemy drops and gacha-style rewards in Roblox. Define weighted drops, then add hard or soft pity, per-player stock and shared nested pools as your game needs them. The odds you preview use the same math as the roll, so what you show players matches what they get.
 
 **[Documentation](https://nikokiv.github.io/DropTable/docs/intro/)** · **[Installation](https://nikokiv.github.io/DropTable/docs/installation)** · **[Examples](https://nikokiv.github.io/DropTable/docs/examples)** · **[API Reference](https://nikokiv.github.io/DropTable/api)**
 
 ## Features
 
-- **Weighted & nested pools:** Build tables fluently or from data, and nest shared pools across multiple chests or enemies.
-- **Hard, soft & shared pity:** Guarantee drops after N misses, ramp odds smoothly during soft pity, or share pity counters across rare groups.
-- **Per-player knockout stock:** Track limited-stock pools per player with immutable, serializable state (`createState`, `serializeState`, `restoreState`).
-- **Accurate next-draw odds:** `getPreview()` uses the exact same math as `roll()`, ready for Roblox's paid random items UI disclosures.
-- **Deterministic replay:** Inject a seeded `Prng` stream to reproduce any roll sequence in tests or bug reports.
+- **Weighted drops:** Give each reward a weight and an optional quantity range. Entries can also be "nothing", for drops that sometimes come up empty.
+- **Nested tables:** Put one table inside another, such as a shared gem pool used by several chests.
+- **Pity:** Guarantee a reward by a set pull. Optionally raise its odds on the way there, with fixed steps or your own curve, or share one counter across several entries.
+- **Limited stock:** Cap how many times each player can get an entry or open a nested table.
+- **Saveable progress:** Pity and stock live in an immutable state that you can serialize, store and restore.
+- **Odds preview:** `getPreview()` returns the next-draw chances for a new or existing player, ready to display in your UI.
+- **Bulk rolls:** `rollMany()` handles multi-pulls, carries progress between draws and can merge duplicate rewards.
+- **Flexible setup:** Build tables in code with the builder, or load them from data with `fromData()`.
+- **Reproducible rolls:** Pass a seeded random stream to replay results in tests or bug reports.
+
+Ready to try it? See the [examples](https://nikokiv.github.io/DropTable/docs/examples) for ways to use DropTable in your game.
 
 ## Quick Example
 
-```luau
-local DropTable = require(game:GetService("ReplicatedStorage").Packages.DropTable)
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DropTable = require(ReplicatedStorage.Packages.DropTable)
 
 local crate = DropTable.new()
     :add("Coins", 75, { qty = { min = 50, max = 150 } })
@@ -29,10 +36,6 @@ local state = crate:createState()
 local rewards, nextState = crate:roll({ state = state })
 ```
 
-See the [Installation guide](https://github.io) for Wally and Rojo/Studio setup.
-
 ## Contribute
 
 Found a bug? A small drop table and the roll you expected help us reproduce it. If the issue depends on luck, include the seed and the calls you made. Docs fixes and new examples are welcome too. [Open an issue](https://github.com/nikokiv/DropTable/issues) or [send a pull request](https://github.com/nikokiv/DropTable/pulls).
-
-Clone the repo and use Rokit to install the development tools. Run the checks for the code or docs you changed.

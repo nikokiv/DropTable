@@ -312,6 +312,8 @@ end
 
 --[=[
 	Validates entries and creates a reusable definition from the builder's current entries.
+	A table with zero total weight requires a pity configuration. A zero-weight entry without pity
+	has no chance to drop.
 
 	@method build
 	@within DropTableBuilder

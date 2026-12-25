@@ -6,22 +6,33 @@ sidebar_position: 1
 
 DropTable picks loot for Roblox games. Use it for a pet egg, a daily wheel, or anything that needs to hand out a random reward.
 
-1. [Install DropTable](./installation.md) and run your first roll.
-2. [Pick an example](./examples.md) close to what you're building.
-3. [Save player progress](./saving-progress.md) when you add pity or stock.
+## Your first drop table
 
-## The basics
+A drop table is a list of possible rewards, each with a weight. Build it once and share it across players.
 
-Build a drop table once and share it across players. Give each entry a weight. A reward with weight 20 is twice as likely as one with weight 10, all else being equal. Weights can add up to any positive total. A roll returns an array of rewards with an `id` and a `qty`. An explicit miss from `addNothing` returns an empty array.
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DropTable = require(ReplicatedStorage.Packages.DropTable)
 
-Use the builder when the list lives in code. Use [`DropTable.fromData()`](./from-data.md) when the list lives in a config. Both create the same kind of drop table.
+local chest = DropTable.new()
+    :add("Coins", 20, { qty = { min = 10, max = 50 } })
+    :add("Gem", 10)
+    :addNothing(10)
+    :build()
 
-## When to keep state
+for _, reward in chest:roll() do
+    print(reward.id, reward.qty)
+end
+```
 
-A plain weighted table can roll on its own. Pity and stock need one state per player and drop table, including when those settings live in a subtable. Pass in the current state, then keep the new state after granting the rewards. A successful miss can still advance pity.
+The weights add up to 40, so there's a 50% chance of Coins, 25% of a Gem and 25% of nothing. A roll returns an array of rewards, which is empty if it lands on nothing.
 
-[Preview the next roll](./previews.md) with the player's current state to show their odds. Use a [seeded random stream](./seeded-rolls.md) when you want repeatable tests.
+Make sure to run rolls on the server, so players can't control their own rewards.
 
-## Limits
+You can also [build tables from data](./guides/from-data.md) if you'd rather keep loot values in a config.
 
-A batch takes up to 10,000 root rolls. A call can expand to 100,000 rolls with subtables. Drop tables support up to 64 levels of nesting and previews support up to 100,000 rows.
+## Next steps
+
+1. [Install DropTable](./installation.md).
+2. [Pick an example](./examples/all-examples.md) close to what you're building.
+3. [Save player progress](./guides/saving-progress.md) when you add pity or stock.

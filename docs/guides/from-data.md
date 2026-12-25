@@ -1,5 +1,5 @@
 ---
-sidebar_position: 4
+sidebar_position: 7
 ---
 
 # Build from data
@@ -10,7 +10,7 @@ Use `DropTable.fromData()` when you'd rather keep your loot in a list of records
 
 Create a ModuleScript named `TreasureChestConfig` next to your server Script.
 
-```luau
+```lua
 return {
     { kind = "item", id = "Gold", weight = 70, options = { qty = { min = 1000, max = 2000 } } },
     { kind = "item", id = "Gold", weight = 15, options = { qty = { min = 5000, max = 10000 } } },
@@ -35,16 +35,17 @@ The `options` fields are the same ones you'd pass to `add` or `addTable`. Rows w
 
 Build the child first, then pass it in a registry keyed by `tableId`. A config with only items and misses can leave the registry out.
 
-```luau
-local DropTable = require(game:GetService("ReplicatedStorage").Packages.DropTable)
-local rows = require(script.Parent.TreasureChestConfig)
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DropTable = require(ReplicatedStorage.Packages.DropTable)
+local treasureChestConfig = require(script.Parent.TreasureChestConfig)
 
 local gems = DropTable.new()
     :add("Ruby", 1)
     :add("Sapphire", 2)
     :build()
 
-local chest = DropTable.fromData(rows, { gemPool = gems })
+local chest = DropTable.fromData(treasureChestConfig, { gemPool = gems })
 
 local rewards = chest:roll()
 for _, reward in rewards do
@@ -54,4 +55,6 @@ end
 
 For strict Luau, you can annotate your list as `{ DropTable.RawEntry }` to get type checking and autocomplete for the row shapes. Both constructors validate the definition when you build it. A missing registry ID, invalid weight, or backwards quantity range raises an error at that point.
 
-You can reuse a child in another row or parent. Each subtable key has its own progress within its parent's state.
+Keep the records in a dense array so declaration order is preserved. The registry contains built tables, so you can compile child configs first and reuse their results across several parent configs. See [Use subtables](./subtables.md) for how keys affect nested progress.
+
+Compile your configs once on server start. If you plan to update definitions over time, keep the same IDs for rewards and keys for progress you want a saved record to retain. [Save player progress](./saving-progress.md)

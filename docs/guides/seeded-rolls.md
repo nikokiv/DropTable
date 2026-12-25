@@ -1,13 +1,14 @@
 ---
-sidebar_position: 6
+sidebar_position: 9
 ---
 
 # Seeded rolls
 
 A seed makes a run repeatable. It's handy when you're tuning a chest or trying to reproduce a bug. Start two streams with the same seed, then make the same calls on both.
 
-```luau
-local DropTable = require(game:GetService("ReplicatedStorage").Packages.DropTable)
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DropTable = require(ReplicatedStorage.Packages.DropTable)
 
 local chest = DropTable.new()
     :add("Gold", 3)
@@ -23,11 +24,11 @@ for index, reward in first do
 end
 ```
 
-Create the stream once if you want a sequence that continues across separate calls. Creating a new stream with the same seed restarts it. For live rewards, leave out the seed or let DropTable choose its own random stream.
+Create the stream once if you want a sequence that continues across separate calls. Creating a new stream with the same seed restarts it. For live rewards, omit the `rng` option to let DropTable create a random stream. Keep fixed seeds for tests and replays.
 
 ## Resume partway through a sequence
 
-```luau
+```lua
 local rng = DropTable.Prng.new(42)
 chest:rollMany(3, { rng = rng })
 
