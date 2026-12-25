@@ -34,5 +34,5 @@ You can also [build tables from data](./guides/from-data.md) if you'd rather kee
 ## Next steps
 
 1. [Install DropTable](./installation.md).
-2. [Pick an example](./examples/all-examples.md) close to what you're building.
+2. [Pick an example](./examples/daily-reward-wheel.md) close to what you're building.
 3. [Save player progress](./guides/saving-progress.md) when you add pity or stock.
