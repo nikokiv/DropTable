@@ -33,7 +33,7 @@ Rows follow declaration order. Each has a `kind` and a `chance` from 0 to 1. The
 | `table`   | `key`, `children`, `qty` bounds for the number of child draws, and `remainingStock` for limited stock |
 | `nothing` | Explicit miss with no reward fields                                                                   |
 
-An unavailable row can have a zero chance, and a fully exhausted pool can have zero chance on every row. A preview changes when the player state changes. For example, a hard pity guarantee can give one item or group all of the chance on the next draw. [Configure pity](./pity.md)
+An explicit `nothing` row reports its own chance. When all rows at a level have zero chance, the draw is an implicit miss and produces no rewards. For example, if a pool contains only a sold-out item, its preview has one row at 0% and the actual chance of getting nothing is 100%. A preview changes when the player state changes. [Configure pity](./pity.md)
 
 ## Read a nested preview
 
@@ -62,8 +62,12 @@ end
 
 The parent preview shows the chance of selecting the branch. Child chances are conditional on entering it. Here Ruby is 30% within the gem pool and 3% per chest roll. If the same reward appears along several mutually exclusive paths with one draw each, add those path chances to get its overall chance.
 
+A branch can be selected even when its child is exhausted. For example, a 10% branch with one child draw and all child rows at 0% contributes 10 percentage points to the chest's chance of awarding nothing. A hard guarantee on that branch can make the chance of an empty result 100%.
+
 A branch with multiple child draws still previews only the next child draw. Pity and stock can change before later draws. Likewise, the preview of one draw is not the chance of getting a reward at least once in a batch.
 
 ## Show odds in your UI
 
 Compute stateful odds on the server from the same progress you will use for the roll. Display percentages with enough precision for rare rewards and refresh after the player's state changes. A preview has a 100,000-row limit across the full tree, including child rows.
+
+For paid random items, Roblox requires actual numerical odds for the final outcomes, including current odds when paid modifiers apply. A nested or multi-draw purchase can require additional calculation beyond the preview rows. See the [Roblox paid random items guidelines](https://create.roblox.com/docs/production/monetization/paid-random-items).

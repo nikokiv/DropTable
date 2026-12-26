@@ -1,13 +1,10 @@
 # Changelog
 
-## 1.0.0 — 2026-12-24
+## 1.0.0
 
-Initial release of DropTable.
+First Wally release of DropTable, a Luau loot-table library for Roblox.
 
-### Added
-
-- Weighted item, nested subtable, and nothing entries via `DropTable.new()` and `DropTable.fromData()`.
-- Soft pity, hard pity, custom soft pity curves, and shared pity groups.
-- Per-player knockout stock with immutable state serialization and restoration.
-- Single/batch rolling (`roll`, `rollMany`) and deterministic seeded `Prng` streams.
-- Next-draw probability previews (`getPreview`).
+- Build weighted loot pools in code or from data, with quantity ranges, nested pools, and explicit misses.
+- Tune hard and soft pity with shared counters and optional custom curves. Limit rewards with per-player stock and save progress between sessions.
+- Roll once or in batches, merge duplicate rewards, and replay draws with a seeded random stream.
+- Preview next-draw odds using the player's current pity and stock.

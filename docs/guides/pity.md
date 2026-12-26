@@ -8,7 +8,7 @@ Pity changes a reward's odds after consecutive eligible draws that miss it. A hi
 
 ## Hard pity
 
-Hard pity guarantees a reward after a specified number of pulls. Set `hardAt` to the pull on which the reward becomes guaranteed.
+Set `hardAt` to the pull on which an eligible entry or group becomes due. One due group takes the draw. Competing groups wait their turn, and a group with no stock left cannot take it. A guarantee on a subtable guarantees entry into that branch. The child can return no rewards.
 
 ```lua
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -25,7 +25,7 @@ local state = pool:createState()
 
 for pull = 1, 4 do
     local exclusive = pool:getPreview({ state = state })[2]
-    print(pull, exclusive.chance * 100)
+    print(pull, string.format("%.0f", exclusive.chance * 100))
 
     -- Select Common until hard pity takes over.
     local _, nextState = pool:roll({
@@ -70,7 +70,7 @@ local state = pool:createState()
 
 for pull = 1, 4 do
     local exclusive = pool:getPreview({ state = state })[2]
-    print(pull, exclusive.chance * 100)
+    print(pull, string.format("%.0f", exclusive.chance * 100))
 
     -- Select Common until hard pity takes over.
     local _, nextState = pool:roll({
@@ -95,7 +95,7 @@ In this example, `softStart = 2` applies the first boost on the second pull, whi
 
 Omit `softStep` to distribute the increase evenly from the base chance to the hard pity guarantee.
 
-For more control, provide a custom `curve(pull, baseChance)` function. The curve overrides the step-based increase and must return a chance between 0 and 1. Keep this function free of side effects, as `getPreview()` also evaluates it.
+For more control, provide a custom `curve(pull, baseChance)` function that returns a target chance from 0 to 1. `baseChance` is the eligible entry or group's share of the total weight after filtering out sold-out rows. The curve overrides the step-based increase and can lower a chance. Keep it free of side effects, as `getPreview()` also evaluates it.
 
 :::note
 
@@ -122,7 +122,8 @@ The group starts with a combined 10% chance. After two misses, the third roll se
 ## Combine pity with other rules
 
 - If several guarantees are due at once, the one that has been due the longest takes the draw. Equal waits favor the group with the lowest available member weight, then the earlier row in declaration order.
-- If soft pity targets together exceed 100%, they are scaled proportionally. Use [the preview](./previews.md) to see the actual next-roll chances after all adjustments.
+- During soft pity, entries outside pity groups share any leftover chance by weight. If the targets exceed 100%, or there are no positive-weight entries outside the pity groups, positive targets are normalized in proportion to one another. For example, in a table with just two pity entries, targets of 30% and 20% resolve to 60% and 40%.
+- If every resolved weight is zero, the draw is an implicit miss. For example, if those two curves both return zero, the roll returns an empty reward list and both eligible counters advance. A due hard guarantee still takes precedence over soft pity.
 - A sold-out entry cannot be selected by pity. A group with other available members can still award one of them.
 - A zero-weight entry can be useful for a milestone that should never drop early. Give it hard pity with no soft boost, and roll it separately when the usual drop should still happen. [Monster drops](../examples/monster-drops.md)
 

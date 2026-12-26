@@ -23,7 +23,7 @@ for _, reward in chest:roll() do
 end
 ```
 
-The weights can be any finite, nonnegative numbers. On a plain table, divide a row's weight by the total to get its chance. Here, the total is 10, so Coins are 60%, Gem is 20%, and an empty result is 20%. Multiply every weight by the same positive factor and the odds stay the same. A zero-weight entry has no base chance, but [pity](./pity.md) can make it eligible.
+Use finite, nonnegative weights with a finite sum. On a plain table, divide a row's weight by the total to get its chance. Here, the total is 10, so Coins are 60%, Gem is 20%, and an empty result is 20%. Multiply every weight by the same positive factor and the odds stay the same. A zero-weight entry has no base chance, but [pity](./pity.md) can make it eligible.
 
 `qty` sets how many units of an item a hit awards. It defaults to one. Set `min` by itself for a fixed quantity, or set both `min` and `max` for a uniformly chosen integer in that inclusive range. Quantity does not change how likely the item is to be selected.
 
@@ -36,15 +36,15 @@ Use `rollMany()` to perform multiple draws in a single call. This is useful when
 By default, rewards are returned in draw order.
 
 ```lua
-local rewards = chest:rollMany(5)
+local rewards = chest:rollMany(5, { rng = DropTable.Prng.new(1) })
+for _, reward in rewards do
+    print(reward.id, reward.qty)
+end
 
---[[ Example output:
-    Gold      100
-    Gem         1
-    Gold      200
-    Gem         1
-    Gold      150
-]]
+-- Coins 15
+-- Coins 20
+-- Gem 1
+-- Coins 16
 ```
 
 A miss contributes no reward row, and a subtable may contribute multiple rows. As a result, the number of returned rewards does not necessarily match the number of draws.
@@ -54,15 +54,19 @@ A miss contributes no reward row, and a subtable may contribute multiple rows. A
 Pass `merge = true` to combine rewards with matching IDs into a single row with their total quantity.
 
 ```lua
-local rewards = chest:rollMany(5, { merge = true })
+local rewards = chest:rollMany(5, {
+    rng = DropTable.Prng.new(1),
+    merge = true,
+})
+for _, reward in rewards do
+    print(reward.id, reward.qty)
+end
 
---[[ Example output:
-    Gold      450
-    Gem         2
-]]
+-- Coins 51
+-- Gem 1
 ```
 
-Merged rewards are ordered by their first appearance in the batch. Use merging when granting inventory quantities, or keep the default behavior when displaying individual reward reveals.
+Both snippets start a fresh stream from seed 1, so they roll the same sequence. One draw is a miss. The merged version totals quantities for each reward ID in order of first appearance. Use merging when granting inventory quantities, or keep the default behavior when displaying individual reward reveals. Use a fresh automatic seed for live gameplay.
 
 ## Roll with state
 
@@ -79,7 +83,9 @@ Each draw uses the updated progress from the previous draw in the same batch. Pi
 
 :::note Batch limits
 
-`rollMany()` accepts between 0 and 10,000 root draws, with a maximum of 100,000 expanded draws when subtables are involved.
+`rollMany()` accepts between 0 and 10,000 root draws, with a maximum of 100,000 expanded draws when subtables are involved. Large pools with pity or stock can be more expensive because eligible weights are recalculated per draw. Measure large batches before running them in a request handler.
+
+If a batch errors, its input progress can still be used. An injected RNG may already have advanced. For a deterministic retry, restore a [checkpoint of the RNG](./seeded-rolls.md#resume-partway-through-a-sequence) as well.
 
 :::
 

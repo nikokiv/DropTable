@@ -3,16 +3,39 @@
 local Limits = require("./Limits")
 
 type Counts = { read [string]: number }
+--[=[
+	@interface DropTableState
+	@within DropTable
+	An immutable snapshot owned by the specific built table that created or restored it.
+	Persist the record from [DropTable:serializeState].
+	.pity {[string]: number} -- Consecutive eligible misses by entry or group key.
+	.spent {[string]: number} -- Selections used per limited row.
+	.nested {[string]: DropTableState} -- Child progress by branch key.
+]=]
 export type DropTableState = {
 	read pity: Counts,
 	read spent: Counts,
 	read nested: { read [string]: DropTableState },
 }
+--[=[
+	@interface SavedProgress
+	@within DropTable
+	.pity {[string]: number} -- Miss counts keyed by entry:ID or group:NAME.
+	.spent {[string]: number} -- Selection counts keyed by row key.
+	.nested {[string]: SavedProgress} -- Child progress keyed by branch key.
+]=]
 export type SavedProgress = {
 	pity: { [string]: number },
 	spent: { [string]: number },
 	nested: { [string]: SavedProgress },
 }
+--[=[
+	@interface SerializedDropTableState
+	@within DropTable
+	A standalone save record. Store it under the game's identifier for the player and root pool.
+	.schemaVersion number -- Save format version, currently 1.
+	.state SavedProgress -- Progress for the root and visited child branches.
+]=]
 export type SerializedDropTableState = { schemaVersion: number, state: SavedProgress }
 
 local State = {}

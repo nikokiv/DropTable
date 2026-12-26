@@ -3,8 +3,10 @@
 local Limits = require("./Limits")
 
 --[=[
-	A custom curve overrides softStep. Return a chance from 0 to 1 and keep the function free of side effects.
-	If combined soft pity targets exceed 100%, DropTable scales them proportionally.
+	A custom curve overrides softStep. Return a target chance from 0 to 1 and keep the function free of side effects.
+	Non-pity rows with positive weight share any leftover chance. If there are no such rows, or if the
+	targets exceed 100%, positive targets are normalized proportionally. With no positive weights after
+	adjustment, the draw is an implicit miss.
 
 	When several hard guarantees are due, the guarantee that has been waiting longest goes first.
 	For guarantees due for the same number of rolls, the lowest available base entry weight wins,
@@ -12,10 +14,10 @@ local Limits = require("./Limits")
 
 	@interface PityConfig
 	@within DropTable
-	.hardAt number -- The pull that guarantees the entry or group.
+	.hardAt number -- The pull on which the entry or group's hard guarantee becomes due.
 	.softStart number? -- First boosted pull, before hardAt.
 	.softStep number? -- Chance added per soft pull, as a fraction.
-	.curve ((pull: number, baseChance: number) -> number)? -- Custom chance for each soft pull.
+	.curve ((pull: number, baseChance: number) -> number)? -- Custom target chance for each soft pull.
 ]=]
 export type PityConfig = {
 	read hardAt: number,

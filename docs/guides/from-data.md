@@ -53,7 +53,7 @@ for _, reward in rewards do
 end
 ```
 
-For strict Luau, you can annotate your list as `{ DropTable.RawEntry }` to get type checking and autocomplete for the row shapes. Both constructors validate the definition when you build it. A missing registry ID, invalid weight, or backwards quantity range raises an error at that point.
+For strict Luau, you can annotate your list as `{ DropTable.RawEntry }` to get type checking and autocomplete for the row shapes. If you installed with Wally, follow the [exported types setup](../installation.md#exported-types). Both constructors validate the definition when you build it. A missing registry ID, invalid weight, or backwards quantity range raises an error at that point.
 
 Keep the records in a dense array so declaration order is preserved. The registry contains built tables, so you can compile child configs first and reuse their results across several parent configs. See [Use subtables](./subtables.md) for how keys affect nested progress.
 

@@ -6,6 +6,12 @@ local Pity = require("./Pity")
 local Prng = require("./Prng")
 local State = require("./State")
 
+--[=[
+	@interface Quantity
+	@within DropTable
+	.min number -- Inclusive positive integer minimum.
+	.max number? -- Inclusive maximum. Defaults to min.
+]=]
 export type Quantity = { read min: number, read max: number? }
 export type PityConfig = Pity.PityConfig
 --[=[
@@ -33,6 +39,12 @@ export type SubTableOptions = {
 ]=]
 export type EntryOptions = SubTableOptions & { read entryId: string? }
 
+--[=[
+	@type RawEntry { kind: "item", id: string, weight: number, options: EntryOptions? } | { kind: "table", key: string, tableId: string, weight: number, options: SubTableOptions? } | { kind: "nothing", weight: number }
+	@within DropTable
+	A record accepted by [DropTable.fromData]. For a table entry, tableId looks up a compiled
+	child in the registry. The key identifies this branch and its saved progress within the parent.
+]=]
 export type RawEntry =
 	{ read kind: "item", read id: string, read weight: number, read options: EntryOptions? }
 	| { read kind: "table", read key: string, read tableId: string, read weight: number, read options: SubTableOptions? }
@@ -71,6 +83,13 @@ export type DropResult = { id: string, qty: number }
 ]=]
 export type PreviewOptions = { read state: DropTableState? }
 type PreviewQuantity = { min: number, max: number }
+--[=[
+	@type PreviewEntry { kind: "item", id: string, entryId: string?, chance: number, qty: { min: number, max: number }, remainingStock: number? } | { kind: "table", key: string, chance: number, qty: { min: number, max: number }, remainingStock: number?, children: { PreviewEntry } } | { kind: "nothing", chance: number }
+	@within DropTable
+	A next-draw row. Chances are fractions from 0 to 1. For table rows, qty describes child draw
+	counts and children describe the first draw conditional on entering the branch. If none of
+	the rows at a level can be selected, their chances are all zero and the draw is an implicit miss.
+]=]
 export type PreviewEntry =
 	{
 		kind: "item",
@@ -314,6 +333,7 @@ end
 	Validates entries and creates a reusable definition from the builder's current entries.
 	A table with zero total weight requires a pity configuration. A zero-weight entry without pity
 	has no chance to drop.
+	The combined base weight must be finite. The root and its descendants can span at most 64 levels.
 
 	@method build
 	@within DropTableBuilder
@@ -586,6 +606,8 @@ end
 
 --[=[
 	Rolls repeatedly, carrying pity, stock, and nested progress forward from each draw.
+	The batch allows up to 100,000 draws including nested draws. If a batch errors, the input state
+	is still usable and a supplied random stream may have advanced.
 
 	@method rollMany
 	@within DropTable

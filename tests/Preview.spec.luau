@@ -82,4 +82,51 @@ return function(test: Test.Case)
 		local loot = DropTable.new():add("Gold", 1, { stock = 0, pity = { hardAt = 1 } }):build()
 		Test.equal(loot:getPreview()[1].chance, 0)
 	end)
+
+	test("zero soft targets with no ordinary weight produce an implicit miss until hard pity", function()
+		local pity: DropTable.PityConfig = {
+			hardAt = 2,
+			softStart = 1,
+			curve = function()
+				return 0
+			end,
+		}
+		local loot = DropTable.new():add("A", 1, { pity = pity }):add("B", 1, { pity = pity }):build()
+		local state = loot:createState()
+		local preview = loot:getPreview({ state = state })
+		Test.equalArray({ preview[1].chance, preview[2].chance }, { 0, 0 })
+		local function unusedRng(): number
+			error("an implicit miss or a forced item should not consume RNG")
+		end
+		local rewards, progress = loot:roll({ state = state, rng = unusedRng })
+		Test.equal(#rewards, 0)
+		Test.equal(progress.pity["entry:A"], 1)
+		Test.equal(progress.pity["entry:B"], 1)
+		local due = loot:getPreview({ state = progress })
+		Test.equalArray({ due[1].chance, due[2].chance }, { 1, 0 })
+		local forced = loot:roll({ state = progress, rng = unusedRng })
+		Test.equal(forced[1].id, "A")
+	end)
+
+	test("positive soft targets are normalized when there is no ordinary weight", function()
+		local pity: DropTable.PityConfig = {
+			softStart = 1,
+			hardAt = 3,
+			curve = function()
+				return 0.3
+			end,
+		}
+		local loot = DropTable.new():add("A", 8, { pity = pity }):add("B", 2, { pity = { hardAt = 3 } }):build()
+		local state = loot:createState()
+		local preview = loot:getPreview({ state = state })
+		assert(math.abs(preview[1].chance - 0.6) < 1e-15, "expected A to receive 60% of the total chance")
+		assert(math.abs(preview[2].chance - 0.4) < 1e-15, "expected B to receive 40% of the total chance")
+		local results = loot:roll({
+			state = state,
+			rng = function()
+				return 0.99
+			end,
+		})
+		Test.equal(results[1].id, "A")
+	end)
 end

@@ -127,7 +127,7 @@ function Odds.resolve(
 		adjusted = adjusted or group.target ~= base
 	end
 	-- Retain the original weights when pity leaves the odds alone, including very small probabilities.
-	if not adjusted or (totalTarget == 0 and ordinary == 0 and total > 0) then
+	if not adjusted then
 		return Odds.fromWeights(weights, eligiblePity)
 	end
 

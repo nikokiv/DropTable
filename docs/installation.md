@@ -4,15 +4,7 @@ sidebar_position: 2
 
 # Installation
 
-There are three ways to install DropTable.
-
-## 1. Roblox Studio
-
-1. Download `DropTable.rbxm` from the [latest release](https://github.com/nikokiv/DropTable/releases/latest).
-2. In Studio, create a folder called `Packages` under `ReplicatedStorage`.
-3. Right-click the folder, choose to insert from file, and select `DropTable.rbxm`.
-
-## 2. Wally
+## Wally and Rojo
 
 Add DropTable to the `[dependencies]` section of your `wally.toml`. If your project doesn't have that file yet, run `wally init` first.
 
@@ -21,11 +13,46 @@ Add DropTable to the `[dependencies]` section of your `wally.toml`. If your proj
 DropTable = "nikokiv/droptable@1"
 ```
 
-Run `wally install`, then make sure your Rojo project file maps the generated `Packages` folder to `ReplicatedStorage.Packages`.
+Run `wally install`. Under `tree` in your game's `default.project.json`, map the generated directory as shown below. Merge this into any existing `ReplicatedStorage` mapping.
 
-## 3. Rojo without Wally
+```json
+{
+  "ReplicatedStorage": {
+    "$className": "ReplicatedStorage",
+    "Packages": { "$path": "Packages" }
+  }
+}
+```
 
-1. Download `DropTable.rbxm` from the [latest release](https://github.com/nikokiv/DropTable/releases/latest).
+Sync your game with Rojo. In a Script under `ServerScriptService`, try:
+
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DropTable = require(ReplicatedStorage.Packages.DropTable)
+
+local chest = DropTable.new():add("Coins", 1):build()
+print(chest:roll()[1].id) -- Coins
+```
+
+### Exported types
+
+For annotations such as `DropTable.RawEntry` in a Wally consumer, install [wally-package-types](https://github.com/JohnnyMorganz/wally-package-types) and run these commands after `wally install`. The tool adds the type exports to Wally's generated modules.
+
+```sh
+rojo sourcemap default.project.json --output sourcemap.json
+wally-package-types --sourcemap sourcemap.json Packages/
+```
+
+## Roblox Studio without Rojo
+
+1. Get `DropTable.rbxm` from the [release assets](https://github.com/nikokiv/DropTable/releases) if available, or [build it from source](#build-from-source).
+2. Create a folder called `Packages` under `ReplicatedStorage`.
+3. Right-click the folder, choose to insert from file, and select `DropTable.rbxm`.
+4. Run the server Script above to check the installation.
+
+## Rojo without Wally
+
+1. Get `DropTable.rbxm` from the [release assets](https://github.com/nikokiv/DropTable/releases) if available, or [build it from source](#build-from-source).
 2. Put it in a `vendor` folder in your project.
 3. In your Rojo project file, add `DropTable` under `ReplicatedStorage.Packages`:
 
@@ -51,4 +78,4 @@ rokit install
 rojo build -o DropTable.rbxm
 ```
 
-After installing, try [pet egg hatching](./examples/pet-egg-hatching.md) in a server Script.
+After installing, follow the [pet egg hatching walkthrough](./examples/pet-egg-hatching.md) to build a working shop with saved balances and a hatch UI. Keep live reward rolls and player progress on the server.

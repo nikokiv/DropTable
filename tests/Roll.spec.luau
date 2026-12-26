@@ -40,6 +40,35 @@ return function(test: Test.Case)
 		)
 	end)
 
+	test("hard pity can select an exhausted child and spend parent stock", function()
+		local child = DropTable.new():add("Gem", 1, { stock = 1 }):build()
+		local loot =
+			DropTable.new():add("Coins", 1):addTable("gems", child, 1, { stock = 2, pity = { hardAt = 2 } }):build()
+		local first, depleted = loot:roll({
+			state = loot:createState(),
+			rng = function()
+				return 0.75
+			end,
+		})
+		Test.equal(first[1].id, "Gem")
+		local _, due = loot:roll({
+			state = depleted,
+			rng = function()
+				return 0
+			end,
+		})
+		Test.equal(due.pity["entry:gems"], 1)
+		local branch = loot:getPreview({ state = due })[2]
+		assert(branch.kind == "table", "expected to preview the gems branch")
+		Test.equal(branch.chance, 1)
+		Test.equal(branch.children[1].chance, 0)
+		local rewards, progress = loot:roll({ state = due })
+		Test.equal(#rewards, 0)
+		Test.equal(progress.spent.gems, 2)
+		Test.equal(progress.pity["entry:gems"], nil)
+		Test.equal(loot:getPreview({ state = progress })[2].chance, 0)
+	end)
+
 	test("any natural member hit resets shared pity", function()
 		local loot = DropTable.new()
 			:addNothing(2)
@@ -132,6 +161,35 @@ return function(test: Test.Case)
 		end)
 	end)
 
+	test("nested pity survives a save and restore into rebuilt and reordered tables", function()
+		local child =
+			DropTable.new():addNothing(3):add("Gem", 1, { pity = { hardAt = 2 }, stock = 1, entryId = "rare" }):build()
+		local loot = DropTable.new():addTable("gems", child, 1):addNothing(0):build()
+		local first, progress = loot:roll({
+			state = loot:createState(),
+			rng = function()
+				return 0
+			end,
+		})
+		Test.equal(#first, 0)
+
+		local rebuiltChild = DropTable.new()
+			:add("RenamedGem", 1, { pity = { hardAt = 2 }, stock = 1, entryId = "rare" })
+			:addNothing(3)
+			:build()
+		local rebuilt = DropTable.new():addNothing(0):addTable("gems", rebuiltChild, 1):build()
+		local restored = rebuilt:restoreState(loot:serializeState(progress))
+		local rewards, nextState = rebuilt:roll({
+			state = restored,
+			rng = function()
+				error("restored hard pity should force the only reward")
+			end,
+		})
+		Test.equal(rewards[1].id, "RenamedGem")
+		Test.equal(nextState.nested.gems.spent.rare, 1)
+		Test.equal(nextState.nested.gems.pity["entry:rare"], nil)
+	end)
+
 	test("batch merging combines duplicate IDs and preserves first-hit order", function()
 		local loot = DropTable.new()
 			:add("Gold", 1, { qty = { min = 1000 } })
@@ -151,6 +209,66 @@ return function(test: Test.Case)
 		Test.equal(items[1].id, "Gold")
 		Test.equal(items[1].qty, 6000)
 		Test.equal(items[2].id, "Gem")
+	end)
+
+	test("a seeded batch matches sequential draws through nested pity and stock", function()
+		local child = DropTable.new()
+			:addNothing(3)
+			:add("Gem", 1, {
+				qty = { min = 1, max = 3 },
+				stock = 2,
+				pity = { hardAt = 3, softStart = 2 },
+			})
+			:build()
+		local loot = DropTable.new()
+			:add("Coins", 3, { qty = { min = 5, max = 10 } })
+			:addTable("gems", child, 1, { qty = { min = 2 }, stock = 3, pity = { hardAt = 2 } })
+			:build()
+		local batchRng = DropTable.Prng.new(42)
+		local sequentialRng = DropTable.Prng.new(42)
+		local state = loot:createState()
+		local batch, batchState = loot:rollMany(8, { state = state, rng = batchRng })
+		local index = 0
+		for _ = 1, 8 do
+			local rewards, nextState = loot:roll({ state = state, rng = sequentialRng })
+			state = nextState
+			for _, reward in rewards do
+				index += 1
+				Test.equal(batch[index].id, reward.id)
+				Test.equal(batch[index].qty, reward.qty)
+			end
+		end
+		Test.equal(index, #batch)
+		Test.equal(batchState.spent.gems, 3)
+		Test.equal(batchState.spent.gems, state.spent.gems)
+		Test.equal(batchState.nested.gems.spent.Gem, 2)
+		Test.equal(batchState.nested.gems.spent.Gem, state.nested.gems.spent.Gem)
+		Test.equalArray(batchRng:getState(), sequentialRng:getState())
+	end)
+
+	test("failed expanded and merged batches preserve progress but may advance the RNG", function()
+		local child = DropTable.new():add("Gold", 1, { qty = { min = 1, max = 2 } }):build()
+		local branch = DropTable.new():addTable("gold", child, 1, { qty = { min = 10000 }, stock = 10 }):build()
+		local large = DropTable.new():add("Gold", 1, { qty = { min = 2 ^ 52, max = 2 ^ 52 + 1 }, stock = 2 }):build()
+		for _, fixture in
+			{
+				{ pool = branch, count = 10, message = "expanded draws" },
+				{ pool = large, count = 2, message = "safe integer limit" },
+			}
+		do
+			local state = fixture.pool:createState()
+			local rng = DropTable.Prng.new(42)
+			local checkpoint = rng:getState()
+			Test.expectError(fixture.message, function()
+				fixture.pool:rollMany(fixture.count, { state = state, rng = rng, merge = true })
+			end)
+			Test.equal(state.spent.Gold, nil)
+			Test.equal(state.spent.gold, nil)
+			Test.equal(state.nested.gold, nil)
+			assert(rng:getState()[1] ~= checkpoint[1], "expected the injected RNG to advance")
+			rng:setState(checkpoint)
+			Test.equal(fixture.pool:roll({ state = state, rng = rng })[1].id, "Gold")
+		end
 	end)
 
 	test("a failed batch leaves the input state valid for a retry", function()
