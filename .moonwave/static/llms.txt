@@ -2,13 +2,13 @@
 
 > A Luau drop table package for Roblox with weighted rewards, hard and soft pity, per-player stock, nested drops, and next-draw odds.
 
-- [Getting started](https://nikokiv.github.io/DropTable/docs/intro)
-- [Installation](https://nikokiv.github.io/DropTable/docs/installation)
-- [Examples](https://nikokiv.github.io/DropTable/docs/examples)
-- [Build from data](https://nikokiv.github.io/DropTable/docs/guides/from-data)
-- [Save player progress](https://nikokiv.github.io/DropTable/docs/guides/saving-progress)
-- [Seeded rolls](https://nikokiv.github.io/DropTable/docs/guides/seeded-rolls)
-- [Preview the odds](https://nikokiv.github.io/DropTable/docs/guides/previews)
-- [DropTable API](https://nikokiv.github.io/DropTable/api/DropTable)
-- [DropTableBuilder API](https://nikokiv.github.io/DropTable/api/DropTableBuilder)
-- [Prng API](https://nikokiv.github.io/DropTable/api/Prng)
+- [Getting started](https://nkivi.github.io/DropTable/docs/intro)
+- [Installation](https://nkivi.github.io/DropTable/docs/installation)
+- [Examples](https://nkivi.github.io/DropTable/docs/examples)
+- [Build from data](https://nkivi.github.io/DropTable/docs/guides/from-data)
+- [Save player progress](https://nkivi.github.io/DropTable/docs/guides/saving-progress)
+- [Seeded rolls](https://nkivi.github.io/DropTable/docs/guides/seeded-rolls)
+- [Preview the odds](https://nkivi.github.io/DropTable/docs/guides/previews)
+- [DropTable API](https://nkivi.github.io/DropTable/api/DropTable)
+- [DropTableBuilder API](https://nkivi.github.io/DropTable/api/DropTableBuilder)
+- [Prng API](https://nkivi.github.io/DropTable/api/Prng)

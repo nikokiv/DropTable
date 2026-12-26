@@ -1,5 +1,5 @@
 title = "DropTable"
-gitRepoUrl = "https://github.com/nikokiv/DropTable"
+gitRepoUrl = "https://github.com/nkivi/DropTable"
 gitSourceBranch = "main"
 changelog = true
 classOrder = ["DropTable", "DropTableBuilder", "Prng"]
@@ -8,10 +8,10 @@ classOrder = ["DropTable", "DropTableBuilder", "Prng"]
 title = "DropTable"
 tagline = "Stop rewriting loot logic. DropTable handles weights, pity, stock and odds for your Roblox game."
 favicon = "favicon.ico"
-url = "https://nikokiv.github.io"
+url = "https://nkivi.github.io"
 baseUrl = "/DropTable/"
 projectName = "DropTable"
-organizationName = "nikokiv"
+organizationName = "nkivi"
 onBrokenLinks = "throw"
 themes = ["./docs/_moonwave-toc/index.cjs"]
 

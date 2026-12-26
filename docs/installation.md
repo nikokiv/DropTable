@@ -10,7 +10,7 @@ Add DropTable to the `[dependencies]` section of your `wally.toml`. If your proj
 
 ```toml
 [dependencies]
-DropTable = "nikokiv/droptable@1"
+DropTable = "nkivi/droptable@1"
 ```
 
 Run `wally install`. Under `tree` in your game's `default.project.json`, map the generated directory as shown below. Merge this into any existing `ReplicatedStorage` mapping.
@@ -45,14 +45,14 @@ wally-package-types --sourcemap sourcemap.json Packages/
 
 ## Roblox Studio without Rojo
 
-1. Get `DropTable.rbxm` from the [release assets](https://github.com/nikokiv/DropTable/releases) if available, or [build it from source](#build-from-source).
+1. Get `DropTable.rbxm` from the [release assets](https://github.com/nkivi/DropTable/releases) if available, or [build it from source](#build-from-source).
 2. Create a folder called `Packages` under `ReplicatedStorage`.
 3. Right-click the folder, choose to insert from file, and select `DropTable.rbxm`.
 4. Run the server Script above to check the installation.
 
 ## Rojo without Wally
 
-1. Get `DropTable.rbxm` from the [release assets](https://github.com/nikokiv/DropTable/releases) if available, or [build it from source](#build-from-source).
+1. Get `DropTable.rbxm` from the [release assets](https://github.com/nkivi/DropTable/releases) if available, or [build it from source](#build-from-source).
 2. Put it in a `vendor` folder in your project.
 3. In your Rojo project file, add `DropTable` under `ReplicatedStorage.Packages`:
 
@@ -72,7 +72,7 @@ wally-package-types --sourcemap sourcemap.json Packages/
 This is for contributors, or anyone who wants to build the model themselves. You'll need [Rokit](https://github.com/rojo-rbx/rokit), which installs the Rojo version the project uses.
 
 ```sh
-git clone https://github.com/nikokiv/DropTable.git
+git clone https://github.com/nkivi/DropTable.git
 cd DropTable
 rokit install
 rojo build -o DropTable.rbxm
